@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TEST_DIR="$(mktemp -d)"
+trap 'rm -rf "$TEST_DIR"' EXIT
+
+mkdir -p "$TEST_DIR/bin" "$TEST_DIR/home/.opencode-container" "$TEST_DIR/ws" \
+    "$TEST_DIR/repo/config" "$TEST_DIR/repo/systemd"
+cp "$ROOT_DIR/systemd/bdui-serve.sh" "$TEST_DIR/repo/systemd/"
+cat > "$TEST_DIR/bin/podman" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$ARGS_FILE"
+EOF
+chmod +x "$TEST_DIR/bin/podman"
+
+LAUNCHER="$ROOT_DIR/bin/opencode-container"
+
+# run_launcher ARGS_FILE WORKDIR [env assignments...] [launcher args...]
+# Launches the wrapper against the stub engine; stdout lands in $TEST_DIR/stdout,
+# stderr in $TEST_DIR/stderr. Leading `--` separates env from launcher args.
+run_launcher() {
+    local args_file="$1" workdir="$2"; shift 2
+    local envs=()
+    while [ "$#" -gt 0 ] && [[ "$1" == *=* ]]; do envs+=("$1"); shift; done
+    if [ "${1:-}" = "--" ]; then shift; fi
+    ARGS_FILE="$args_file" HOME="$TEST_DIR/home" PATH="$TEST_DIR/bin:$PATH" \
+      OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" OPENCODE_WORKSPACE="$TEST_DIR/ws" \
+      env "${envs[@]}" sh -c "cd '$workdir' && '$LAUNCHER' $*" \
+      >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"
+}
+
+# --- user default file ---------------------------------------------------------
+printf '# user defaults\nMEMORY_LIMIT=8g\nOPENCODE_CONTAINER_HERDR=1\n' \
+    > "$TEST_DIR/home/.opencode-container/launcher.conf"
+run_launcher "$TEST_DIR/a_user" "$TEST_DIR/ws"
+grep -F -- '--memory=8g' "$TEST_DIR/a_user"
+grep -Fx -- 'OPENCODE_CONTAINER_HERDR=1' "$TEST_DIR/a_user"
+
+# --- project file overrides user file ------------------------------------------
+printf 'MEMORY_LIMIT=2g\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_proj" "$TEST_DIR/ws"
+grep -F -- '--memory=2g' "$TEST_DIR/a_proj"
+
+# --- CLI flag overrides project file -------------------------------------------
+run_launcher "$TEST_DIR/a_cli" "$TEST_DIR/ws" -- --memory 16g
+grep -F -- '--memory=16g' "$TEST_DIR/a_cli"
+
+# --- env tier sits below file tiers --------------------------------------------
+run_launcher "$TEST_DIR/a_env" "$TEST_DIR/ws" MEMORY_LIMIT=6g
+grep -F -- '--memory=2g' "$TEST_DIR/a_env"
+rm "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_env2" "$TEST_DIR/ws" OPENCODE_CONTAINER_BDUI_PORT=4321 -- --bdui
+grep -F -- '127.0.0.1:4321:3000' "$TEST_DIR/a_env2"
+
+# --- --config path form wins over project file; CLI wins over --config ---------
+printf 'MEMORY_LIMIT=2g\n' > "$TEST_DIR/ws/opencode-container.conf"
+printf 'MEMORY_LIMIT=12g\n' > "$TEST_DIR/big.conf"
+run_launcher "$TEST_DIR/a_cfg" "$TEST_DIR/ws" -- --config "$TEST_DIR/big.conf"
+grep -F -- '--memory=12g' "$TEST_DIR/a_cfg"
+run_launcher "$TEST_DIR/a_cfg_cli" "$TEST_DIR/ws" -- --memory 1g --config "$TEST_DIR/big.conf"
+grep -F -- '--memory=1g' "$TEST_DIR/a_cfg_cli"
+
+# --- --config NAME resolves under profiles/ ------------------------------------
+mkdir -p "$TEST_DIR/home/.opencode-container/profiles"
+printf 'OPENCODE_ENABLE_EXA=1\n' > "$TEST_DIR/home/.opencode-container/profiles/heavy.conf"
+run_launcher "$TEST_DIR/a_prof" "$TEST_DIR/ws" -- --config heavy
+grep -Fx -- 'OPENCODE_ENABLE_EXA=1' "$TEST_DIR/a_prof"
+
+# missing profile or path exits 2
+if run_launcher "$TEST_DIR/a_missing" "$TEST_DIR/ws" -- --config nope; then exit 1; fi
+grep -F -- 'config file not found' "$TEST_DIR/stderr"
+
+# --- $OPENCODE_CONTAINER_CONFIG relocates the user default ---------------------
+printf 'CPU_LIMIT=12\n' > "$TEST_DIR/alt.conf"
+run_launcher "$TEST_DIR/a_reloc" "$TEST_DIR/ws" OPENCODE_CONTAINER_CONFIG="$TEST_DIR/alt.conf"
+grep -F -- '--cpus=12' "$TEST_DIR/a_reloc"
+if run_launcher "$TEST_DIR/a_reloc_bad" "$TEST_DIR/ws" OPENCODE_CONTAINER_CONFIG="$TEST_DIR/nope.conf"; then exit 1; fi
+grep -F -- 'OPENCODE_CONTAINER_CONFIG not found' "$TEST_DIR/stderr"
+
+# --- feature keys translate to engine args --------------------------------------
+printf 'OPENCODE_ENABLE_EXA=1\nOPENCODE_EXPERIMENTAL=1\nOPENCODE_CONTAINER_HOST_ACCESS=1\n' \
+    > "$TEST_DIR/feat.conf"
+run_launcher "$TEST_DIR/a_feat" "$TEST_DIR/ws" -- --config "$TEST_DIR/feat.conf"
+grep -Fx -- 'OPENCODE_ENABLE_EXA=1' "$TEST_DIR/a_feat"
+grep -Fx -- 'OPENCODE_EXPERIMENTAL=1' "$TEST_DIR/a_feat"
+grep -Fx -- 'OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1' "$TEST_DIR/a_feat"
+grep -F -- 'host.containers.internal' "$TEST_DIR/a_feat" \
+    || grep -F -- 'host.docker.internal' "$TEST_DIR/a_feat"
+
+# --- parser robustness: unknown key warns, comments/blanks skipped, spaces trim -
+printf 'BOGUS_KEY=1\n# comment\n\n  MEMORY_LIMIT = 3g \n' \
+    > "$TEST_DIR/odd.conf"
+run_launcher "$TEST_DIR/a_odd" "$TEST_DIR/ws" -- --config "$TEST_DIR/odd.conf"
+grep -F -- 'unknown key: BOGUS_KEY' "$TEST_DIR/stderr"
+grep -F -- '--memory=3g' "$TEST_DIR/a_odd"
+
+# --- --print-config shows values and source tiers --------------------------------
+run_launcher "$TEST_DIR/a_print" "$TEST_DIR/ws" -- --print-config
+grep -F -- 'memory' "$TEST_DIR/stdout" | grep -F -- 'opencode-container.conf'
+grep -F -- 'herdr' "$TEST_DIR/stdout" | grep -F -- 'launcher.conf'
+
+# --- init seeds launcher.conf example and profiles dir ---------------------------
+HOME="$TEST_DIR/home_init" PATH="$TEST_DIR/bin:$PATH" \
+  OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" "$LAUNCHER" init >/dev/null
+[ -d "$TEST_DIR/home_init/.opencode-container/profiles" ]
+grep -F -- 'MEMORY_LIMIT' "$TEST_DIR/home_init/.opencode-container/launcher.conf"
+# user edits are never overwritten
+echo 'MINE=1' > "$TEST_DIR/home_init/.opencode-container/launcher.conf"
+HOME="$TEST_DIR/home_init" PATH="$TEST_DIR/bin:$PATH" \
+  OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" "$LAUNCHER" init >/dev/null
+grep -Fx -- 'MINE=1' "$TEST_DIR/home_init/.opencode-container/launcher.conf"
+
+echo "config file tier checks passed"

@@ -64,10 +64,59 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `--memory` | `4g` | Container memory limit |
 | `--cpus` | `4` | Container CPU count |
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
+| `--config NAME\|PATH` | — | Load options from a config file: `NAME` resolves to `~/.opencode-container/profiles/NAME.conf`; a value containing `/` is used as a path |
+| `--print-config` | — | Print effective option values with the tier each came from, then exit |
 | `--opencode-help` | — | Show OpenCode's own CLI options (runs the container with `--help`) |
 | `-h`, `--help` | — | Show `opencode-container`'s own options |
 
 Everything else is passed through to the OpenCode CLI — including short flags like `-m`/`--model`, `-c`/`--continue`, and `-s`/`--session`, as well as subcommands. Run `opencode-container --opencode-help` to see them all.
+
+#### Configuration files
+
+Tired of typing the same flags every launch? Put them in a `KEY=value` file
+instead. Files are plain data (never sourced): one `KEY=value` per line, `#`
+comments and blank lines allowed, values are literal strings.
+
+| File | Scope |
+|------|-------|
+| `$PWD/opencode-container.conf` | per-project defaults (in the workspace directory) |
+| `~/.opencode-container/launcher.conf` | user defaults (seeded commented by `init`) |
+| `$OPENCODE_CONTAINER_CONFIG` | optional env var holding a path that replaces the user default file |
+| `--config NAME\|PATH` | explicit profile (`~/.opencode-container/profiles/NAME.conf`) or file path, per invocation |
+
+Precedence (highest wins):
+
+```
+CLI flags > --config FILE > $OPENCODE_CONTAINER_CONFIG
+        > $PWD/opencode-container.conf > ~/.opencode-container/launcher.conf
+        > environment variables > built-in defaults
+```
+
+Recognized keys (identical to the environment variable names):
+
+| Key | Equivalent flag |
+|-----|-----------------|
+| `OPENCODE_CONTAINER_HERDR=1` | `--herdr` |
+| `OPENCODE_CONTAINER_BEADS=1` | `--beads` |
+| `OPENCODE_CONTAINER_BDUI=1` | `--bdui` |
+| `OPENCODE_CONTAINER_BDUI_PORT=N` | `--bdui-port N` |
+| `OPENCODE_ENABLE_EXA=1` | `-w`, `--websearch` |
+| `OPENCODE_EXPERIMENTAL=1` | `-e`, `--experimental` |
+| `OPENCODE_CONTAINER_HOST_ACCESS=1` | `--host-access` |
+| `MEMORY_LIMIT=8g` | `--memory 8g` |
+| `CPU_LIMIT=8` | `--cpus 8` |
+
+Example `~/.opencode-container/launcher.conf`:
+
+```bash
+# my usual setup: beads-enabled workspace with websearch
+OPENCODE_CONTAINER_BEADS=1
+OPENCODE_ENABLE_EXA=1
+MEMORY_LIMIT=8g
+```
+
+Use `opencode-container --print-config` to see the effective value of every
+option and which tier supplied it.
 
 #### Adding to PATH
 
@@ -222,6 +271,7 @@ When using the wrapper script (`bin/opencode-container`):
 | **TUI state** | `~/.opencode-container/projects/<name>-<hash>/state/` | Per-workspace tabs, prompt history, model selection |
 | **Plan files** | `~/.opencode-container/projects/<name>-<hash>/plans/` | Per-workspace plan-mode documents (mounted at `/app/.claude/plans`) |
 | **Secrets** | `~/.opencode-container/secrets/` | API keys and credentials |
+| **Launcher defaults** | `~/.opencode-container/launcher.conf`, `profiles/` | Persisted CLI options (see [Configuration files](#configuration-files)) |
 | **Config** | `./config/` (this repo) | OpenCode configuration, MCP servers, global skill enablement |
 | **Workspace** | Current directory | Your project files |
 

@@ -17,8 +17,19 @@
 #   --memory            Set memory limit (default: 4g, e.g., --memory 8g)
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
 #   --host-access       Add the engine's host alias so the container can reach host services
+#   --config NAME|PATH  Load options from a config file: NAME resolves to
+#                       ~/.opencode-container/profiles/NAME.conf; a value
+#                       containing / is used as a path. Wins over the
+#                       project/user default files and env vars; CLI flags win
+#                       over everything.
+#   --print-config      Print effective options with their source tier and exit
 #   --opencode-help     Show OpenCode's own CLI options (runs the container with --help)
 #   -h, --help          Show this help
+#
+# Config files (flat KEY=value; see usage() for keys and precedence):
+#   $PWD/opencode-container.conf         per-project defaults
+#   ~/.opencode-container/launcher.conf  user defaults
+#   $OPENCODE_CONTAINER_CONFIG           relocates the user default file
 #
 # Subcommands:
 #   init                Create ~/.opencode-container/ (if missing) and seed it
@@ -55,8 +66,50 @@ Options:
       --memory SIZE    Set memory limit (default: 4g, e.g., --memory 8g)
       --cpus N         Set CPU count (default: 4, e.g., --cpus 8)
       --host-access    Add the engine's host alias so the container can reach host services
-      --opencode-help  Show OpenCode's own CLI options (runs the container with --help)
-  -h, --help           Show this help
+      --config NAME|PATH
+                       Load options from a config file. NAME resolves to
+                       ~/.opencode-container/profiles/NAME.conf; a value
+                       containing / is used as a path (relative or absolute).
+      --print-config   Print effective options with their source tier and exit
+
+Configuration:
+  Options can live in KEY=value files instead of being typed every time.
+  Files are plain data (never sourced): one KEY=value per line, # comments
+  and blank lines allowed, values are literal strings.
+
+  Discovered automatically:
+    $PWD/opencode-container.conf         per-project defaults
+    ~/.opencode-container/launcher.conf  user defaults
+  Precedence (highest wins):
+    CLI flags > --config FILE > $OPENCODE_CONTAINER_CONFIG
+            > $PWD/opencode-container.conf > ~/.opencode-container/launcher.conf
+            > environment variables > built-in defaults
+  $OPENCODE_CONTAINER_CONFIG holds a path that replaces the user default file.
+
+  Recognized keys (same names as the environment variables):
+    OPENCODE_CONTAINER_HERDR=1       --herdr
+    OPENCODE_CONTAINER_BEADS=1       --beads
+    OPENCODE_CONTAINER_BDUI=1        --bdui
+    OPENCODE_CONTAINER_BDUI_PORT=N   --bdui-port N
+    OPENCODE_ENABLE_EXA=1            -w/--websearch
+    OPENCODE_EXPERIMENTAL=1          -e/--experimental
+    OPENCODE_CONTAINER_HOST_ACCESS=1 --host-access
+    MEMORY_LIMIT=8g                  --memory 8g
+    CPU_LIMIT=8                      --cpus 8
+
+Environment:
+  CONTAINER_ENGINE           podman or docker (auto-detected if unset)
+  OPENCODE_WORKSPACE         workspace directory (default: current directory)
+  MEMORY_LIMIT               default for --memory
+  CPU_LIMIT                  default for --cpus
+  OPENCODE_CONTAINER_CONFIG  path to the user default config file
+  OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
+  OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
+  OPENCODE_CONTAINER_BDUI    set to 1 to enable --bdui by default
+  OPENCODE_CONTAINER_BDUI_PORT  default host port for --bdui
+  OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
+  OPENCODE_ENABLE_EXA        set to 1 to enable --websearch by default
+  OPENCODE_EXPERIMENTAL      set to 1 to enable --experimental by default
 
 Subcommands:
   init
@@ -69,16 +122,6 @@ Subcommands:
       config (~/.opencode-container/config/opencode.json); --project DIR
       (default: cwd) edits that project's opencode.json. Runs offline.
 
-Environment:
-  CONTAINER_ENGINE           podman or docker (auto-detected if unset)
-  OPENCODE_WORKSPACE         workspace directory (default: current directory)
-  MEMORY_LIMIT               default for --memory
-  CPU_LIMIT                  default for --cpus
-  OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
-  OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
-  OPENCODE_CONTAINER_BDUI    set to 1 to enable --bdui by default
-  OPENCODE_CONTAINER_BDUI_PORT  default host port for --bdui
-
 Any other flags/commands (e.g. -m/--model, -c/--continue, -s/--session,
 auth logout, run "msg") are passed through to the OpenCode CLI.
 Run `opencode-container --opencode-help` to see OpenCode's own options.
@@ -90,18 +133,114 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
 
+ocd_dir="$HOME/.opencode-container"
+
 ENV_ARGS=()
 MOUNT_ARGS=()
 HOST_ARGS=()
-HOST_ACCESS=0
-MEMORY_LIMIT="${MEMORY_LIMIT:-4g}"
-CPU_LIMIT="${CPU_LIMIT:-4}"
-HERDR_OPTIN="${OPENCODE_CONTAINER_HERDR:-0}"
-BEADS_OPTIN="${OPENCODE_CONTAINER_BEADS:-0}"
-BDUI_OPTIN="${OPENCODE_CONTAINER_BDUI:-0}"
-BDUI_PORT="${OPENCODE_CONTAINER_BDUI_PORT:-}"
 PORT_ARGS=()
 OPENCODE_HELP=0
+
+# --- tiered option resolution -------------------------------------------------
+# Options come from CLI flags, config files, and env vars. Each option is
+# assigned once per tier; higher tiers win. Empty option variable = unset.
+declare -A OPT_SRC=() OPT_LEVEL=()
+
+# opt_set KEY VAR VALUE SOURCE LEVEL — apply VALUE unless a strictly higher
+# tier already set KEY. Equal tiers applied in load order (later wins).
+opt_set() {
+    local key="$1" var="$2" value="$3" source="$4" level="$5"
+    if [ -z "${OPT_LEVEL[$key]:-}" ] || [ "$level" -ge "${OPT_LEVEL[$key]}" ]; then
+        printf -v "$var" '%s' "$value"
+        OPT_SRC["$key"]="$source"
+        OPT_LEVEL["$key"]="$level"
+    fi
+}
+
+# opt_meta KEY — print "VAR:ENV_NAME" for a canonical option key.
+opt_meta() {
+    case "$1" in
+        herdr)        echo "HERDR_OPTIN:OPENCODE_CONTAINER_HERDR" ;;
+        beads)        echo "BEADS_OPTIN:OPENCODE_CONTAINER_BEADS" ;;
+        bdui)         echo "BDUI_OPTIN:OPENCODE_CONTAINER_BDUI" ;;
+        bdui_port)    echo "BDUI_PORT:OPENCODE_CONTAINER_BDUI_PORT" ;;
+        websearch)    echo "WEBSEARCH_OPTIN:OPENCODE_ENABLE_EXA" ;;
+        experimental) echo "EXPERIMENTAL_OPTIN:OPENCODE_EXPERIMENTAL" ;;
+        host_access)  echo "HOST_ACCESS_OPTIN:OPENCODE_CONTAINER_HOST_ACCESS" ;;
+        memory)       echo "MEMORY_LIMIT:MEMORY_LIMIT" ;;
+        cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
+    esac
+}
+
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access memory cpus"
+
+# opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
+# warning when unknown).
+opt_for_key() {
+    case "$2" in
+        OPENCODE_CONTAINER_HERDR)       echo herdr ;;
+        OPENCODE_CONTAINER_BEADS)       echo beads ;;
+        OPENCODE_CONTAINER_BDUI)        echo bdui ;;
+        OPENCODE_CONTAINER_BDUI_PORT)   echo bdui_port ;;
+        OPENCODE_ENABLE_EXA)            echo websearch ;;
+        OPENCODE_EXPERIMENTAL)          echo experimental ;;
+        OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
+        MEMORY_LIMIT)                   echo memory ;;
+        CPU_LIMIT)                      echo cpus ;;
+        *) echo "warning: $1: unknown key: $2" >&2 ;;
+    esac
+}
+
+# load_config FILE LEVEL — apply KEY=value options from FILE at the given
+# tier. Plain data only (never sourced): one KEY=value per line, # comments
+# and blank lines skipped, values literal. Unknown keys warn and continue.
+load_config() {
+    local file="$1" level="$2" line key value opt meta
+    [ -f "$file" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        case "$line" in ''|'#'*) continue ;; esac
+        if [ "$line" = "${line%%=*}" ]; then
+            echo "warning: $file: ignoring line without '=': $line" >&2
+            continue
+        fi
+        key="${line%%=*}"
+        key="${key%"${key##*[![:space:]]}"}"
+        value="${line#*=}"
+        value="${value#"${value%%[![:space:]]*}"}"
+        opt="$(opt_for_key "$file" "$key")"
+        [ -n "$opt" ] || continue
+        meta="$(opt_meta "$opt")"
+        opt_set "$opt" "${meta%%:*}" "$value" "$file" "$level"
+    done < "$file"
+}
+
+# apply_env_tier — fill still-unset options from the environment (lowest tier).
+apply_env_tier() {
+    local opt meta var envname
+    for opt in $OPT_KEYS; do
+        meta="$(opt_meta "$opt")"
+        var="${meta%%:*}"; envname="${meta#*:}"
+        [ -n "${OPT_LEVEL[$opt]:-}" ] && continue
+        [ -n "${!envname:-}" ] || continue
+        opt_set "$opt" "$var" "${!envname}" "env" 0
+    done
+}
+
+# print_config — echo effective option values with their source tier.
+print_config() {
+    local opt meta var
+    for opt in $OPT_KEYS; do
+        meta="$(opt_meta "$opt")"
+        var="${meta%%:*}"
+        printf '%-13s = %-8s (%s)\n' "$opt" "${!var:-<unset>}" "${OPT_SRC[$opt]:-default}"
+    done
+}
+
+HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
+WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
+MEMORY_LIMIT=""; CPU_LIMIT=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -119,43 +258,57 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --herdr)
-            HERDR_OPTIN=1
+            opt_set herdr HERDR_OPTIN 1 cli 4
             shift
             ;;
         --beads)
-            BEADS_OPTIN=1
+            opt_set beads BEADS_OPTIN 1 cli 4
             shift
             ;;
         -w|--websearch)
-            ENV_ARGS+=(--env "OPENCODE_ENABLE_EXA=1")
+            opt_set websearch WEBSEARCH_OPTIN 1 cli 4
             shift
             ;;
         -e|--experimental)
-            ENV_ARGS+=(--env "OPENCODE_EXPERIMENTAL=1" --env "OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1")
+            opt_set experimental EXPERIMENTAL_OPTIN 1 cli 4
             shift
             ;;
         --memory)
             [ "$#" -ge 2 ] || { echo "error: --memory requires a value" >&2; exit 2; }
-            MEMORY_LIMIT="$2"
+            opt_set memory MEMORY_LIMIT "$2" cli 4
             shift 2
             ;;
         --cpus)
             [ "$#" -ge 2 ] || { echo "error: --cpus requires a value" >&2; exit 2; }
-            CPU_LIMIT="$2"
+            opt_set cpus CPU_LIMIT "$2" cli 4
             shift 2
             ;;
         --host-access)
-            HOST_ACCESS=1
+            opt_set host_access HOST_ACCESS_OPTIN 1 cli 4
             shift
             ;;
         --bdui)
-            BDUI_OPTIN=1
+            opt_set bdui BDUI_OPTIN 1 cli 4
             shift
             ;;
         --bdui-port)
             [ "$#" -ge 2 ] || { echo "error: --bdui-port requires a value" >&2; exit 2; }
-            BDUI_PORT="$2"
+            opt_set bdui_port BDUI_PORT "$2" cli 4
             shift 2
+            ;;
+        --config)
+            [ "$#" -ge 2 ] || { echo "error: --config requires a file or profile name" >&2; exit 2; }
+            case "$2" in
+                */*) CONFIG_FILE="$2" ;;
+                *)   CONFIG_FILE="$ocd_dir/profiles/$2.conf" ;;
+            esac
+            [ -f "$CONFIG_FILE" ] || { echo "error: config file not found: $CONFIG_FILE" >&2; exit 2; }
+            load_config "$CONFIG_FILE" 3
+            shift 2
+            ;;
+        --print-config)
+            PRINT_CONFIG=1
+            shift
             ;;
         *)
             break
@@ -163,7 +316,36 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-ocd_dir="$HOME/.opencode-container"
+# Remaining tiers, highest first; opt_set skips keys a higher tier already set.
+if [ -n "${OPENCODE_CONTAINER_CONFIG:-}" ]; then
+    CONFIG_FILE="${OPENCODE_CONTAINER_CONFIG/#\~/$HOME}"
+    [ -f "$CONFIG_FILE" ] || { echo "error: \$OPENCODE_CONTAINER_CONFIG not found: $CONFIG_FILE" >&2; exit 2; }
+    load_config "$CONFIG_FILE" 3
+fi
+load_config "$PWD/opencode-container.conf" 2
+[ -n "${OPENCODE_CONTAINER_CONFIG:-}" ] || load_config "$ocd_dir/launcher.conf" 1
+apply_env_tier
+
+# Built-in defaults for options no tier set.
+MEMORY_LIMIT="${MEMORY_LIMIT:-4g}"
+CPU_LIMIT="${CPU_LIMIT:-4}"
+HERDR_OPTIN="${HERDR_OPTIN:-0}"
+BEADS_OPTIN="${BEADS_OPTIN:-0}"
+BDUI_OPTIN="${BDUI_OPTIN:-0}"
+HOST_ACCESS_OPTIN="${HOST_ACCESS_OPTIN:-0}"
+WEBSEARCH_OPTIN="${WEBSEARCH_OPTIN:-0}"
+EXPERIMENTAL_OPTIN="${EXPERIMENTAL_OPTIN:-0}"
+
+if [ "${PRINT_CONFIG:-0}" = 1 ]; then
+    print_config
+    exit 0
+fi
+
+# Translate resolved options into engine args.
+HOST_ACCESS="$HOST_ACCESS_OPTIN"
+[ "$WEBSEARCH_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_ENABLE_EXA=1")
+[ "$EXPERIMENTAL_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_EXPERIMENTAL=1" --env "OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1")
+
 repo_dir="${OPENCODE_CONTAINER_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
 # Create the host state dir and seed defaults. With force=1, repo config files
@@ -178,8 +360,25 @@ setup_state_dirs() {
     # .config must exist before the engine mounts config at /app/.config/opencode;
     # otherwise the engine creates it as container-root (uid 100000) and herdr
     # cannot create /app/.config/herdr later.
-    mkdir -p "$ocd_dir/.config" "$ocd_dir/config" "$ocd_dir/secrets"
+    mkdir -p "$ocd_dir/.config" "$ocd_dir/config" "$ocd_dir/secrets" "$ocd_dir/profiles"
     chmod 700 "$ocd_dir" "$ocd_dir/config" "$ocd_dir/secrets"
+
+    # Seed a commented launcher.conf example (never overwrite user edits).
+    if [ ! -f "$ocd_dir/launcher.conf" ]; then
+        cat > "$ocd_dir/launcher.conf" <<'EOF'
+# opencode-container launcher defaults: one KEY=value per line, # comments
+# allowed. CLI flags override these. See `opencode-container --help`.
+#OPENCODE_CONTAINER_HERDR=1
+#OPENCODE_CONTAINER_BEADS=1
+#OPENCODE_CONTAINER_BDUI=1
+#OPENCODE_CONTAINER_BDUI_PORT=3100
+#OPENCODE_ENABLE_EXA=1
+#OPENCODE_EXPERIMENTAL=1
+#OPENCODE_CONTAINER_HOST_ACCESS=1
+#MEMORY_LIMIT=8g
+#CPU_LIMIT=8
+EOF
+    fi
 
     # Seed the host bdui service wrapper used by systemd/bdui.service (see README
     # "Bundled web UI"); kept in sync with the repo copy on every launch.
