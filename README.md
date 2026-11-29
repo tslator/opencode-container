@@ -211,6 +211,19 @@ Then just use `opencode-container` normally: whenever the workspace has a `.bead
 
 The image also ships pinned release binaries for [lazygit](https://github.com/jesseduffield/lazygit) (git TUI client) and [ttt](https://tttedit.dev) (terminal text editor/IDE). Unlike beads and herdr, these need no launcher flags — they are always on `PATH` and run in any interactive TTY inside the container. Their runtime dependencies (`git`, `rg`) are already bundled. Configs are read from `$HOME/.config` (e.g. `/app/.config/lazygit`, `/app/.config/ttt`), which is backed by `~/.opencode-container/.config/` on the host and therefore persists between launches.
 
+### Bundled diagramming: plantuml
+
+[PlantUML](https://plantuml.com) ships as the official GraalVM **native** binary (no JRE in the image), pinned by version and sha256 like the other tools. It is always on `PATH`:
+
+```bash
+# From inside the container (or via the agent's shell tool):
+plantuml diagram.puml -tsvg     # recommended: SVG (no host fonts needed)
+plantuml -tpng diagram.puml
+echo '@startuml\nA -> B\n@enduml' | plantuml -tsvg -pipe > out.svg
+```
+
+The binary and its helper libraries live at `/opt/plantuml/` (`/usr/local/bin/plantuml` is a thin wrapper). A small fontconfig setup with DejaVu fonts is bundled so text measurement works; `-tsvg` output is still the most reliable. Graphviz (`dot`) is **not** bundled, so diagram types that need its layout engine (class, state, component, …) need `!pragma layout smetana`; sequence and use-case diagrams work out of the box. Diagrams can also be piped through the plantuml server protocol, but no server is bundled — rendering is local.
+
 To iterate on either binary without rebuilding the image, drop a replacement in `~/.opencode-container/bin/` (e.g. `~/.opencode-container/bin/lazygit`); it is mounted read-only at `/opt/host-tools` and takes PATH precedence.
 
 ## Security Features

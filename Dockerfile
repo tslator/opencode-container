@@ -118,13 +118,16 @@ RUN node --version && \
 COPY scripts/collect-runtime-deps.sh /usr/local/bin/collect-runtime-deps.sh
 RUN chmod 0755 /usr/local/bin/collect-runtime-deps.sh
 
-# Agent tooling: beads (bd), herdr, lazygit, ttt, and uv release binaries, pinned
-# by version and sha256. Assets and checksums come from the upstream releases:
-#   beads:    https://github.com/gastownhall/beads/releases (beads_<ver>_linux_<arch>.tar.gz)
-#   herdr:    https://herdr.dev/latest.json (same manifest `herdr update` uses)
-#   lazygit:  https://github.com/jesseduffield/lazygit/releases (lazygit_<ver>_linux_<arch>.tar.gz)
-#   ttt:      https://github.com/eugenioenko/ttt/releases (ttt-linux-<arch>)
-#   uv:       https://github.com/astral-sh/uv/releases (uv_<arch>-unknown-linux-gnu.tar.gz + .sha256)
+# Agent tooling: beads (bd), herdr, lazygit, ttt, uv, and plantuml release
+# binaries, pinned by version and sha256. Assets and checksums come from the
+# upstream releases:
+#   beads:     https://github.com/gastownhall/beads/releases (beads_<ver>_linux_<arch>.tar.gz)
+#   herdr:     https://herdr.dev/latest.json (same manifest `herdr update` uses)
+#   lazygit:   https://github.com/jesseduffield/lazygit/releases (lazygit_<ver>_linux_<arch>.tar.gz)
+#   ttt:       https://github.com/eugenioenko/ttt/releases (ttt-linux-<arch>)
+#   uv:        https://github.com/astral-sh/uv/releases (uv_<arch>-unknown-linux-gnu.tar.gz + .sha256)
+#   plantuml:  https://github.com/plantuml/plantuml/releases (native-plantuml-linux-<arch>-<ver>.zip,
+#              GraalVM native image: no JRE; binary + AWT/font .so helpers, SVG output needs no fonts)
 FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132 AS agent-tools
 
 ARG BD_VERSION=1.3.4
@@ -142,6 +145,9 @@ ARG TTT_SHA256_ARM64=f88c3f38b726efb1ce35dede745e6a0f3d7083c15fd6f75f17dc8fb68c7
 ARG UV_VERSION=0.13.9
 ARG UV_SHA256_AMD64=a7fbaff2b9a271d85c1bdb540941090fd1ce011797b4abeb48e4dcd39c2471d5
 ARG UV_SHA256_ARM64=0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc9f3d
+ARG PLANTUML_VERSION=1.2026.10
+ARG PLANTUML_SHA256_AMD64=ff48ceb0e2c01d80fa96f09d44c84c00f9b8625f711ccc64cd34de57742ba801
+ARG PLANTUML_SHA256_ARM64=ea47dd16801b249cf27a641acae507eae9398fcaa1794d94095f2da2c7ffc48a
 ARG TARGETARCH
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -156,13 +162,37 @@ RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_prox
     ca-certificates \
     curl \
     tar \
+    unzip \
     && rm -rf /var/lib/apt/lists/*
+
+# The AWT stack in the plantuml native image dlopen()s fontconfig at runtime
+# (invisible to ldd) and needs fontconfig's own libs, its config, and at least
+# one font — even SVG output measures text through AWT. Stage them as a
+# rootfs overlay the collector copies into /opt/runtime-rootfs.
+RUN set -eu; \
+    export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" no_proxy="${no_proxy:-${NO_PROXY:-}}"; \
+    apt-get update && apt-get install --no-install-recommends -y \
+    fontconfig \
+    fonts-dejavu-core \
+    && rm -rf /var/lib/apt/lists/*; \
+    r="/out/fonts-rootfs"; \
+    fc="$(ls /usr/lib/*/libfontconfig.so.1 | head -1)"; \
+    mkdir -p "$r$(dirname "$fc")" "$r/etc" "$r/usr/share/fonts"; \
+    for lib in $(ldd "$fc" | awk '$2=="=>" {print $3}'); do \
+      mkdir -p "$r$(dirname "$lib")"; \
+      cp -a "$lib" "$r$lib"; \
+      real="$(readlink -f "$lib")"; \
+      [ "$real" = "$lib" ] || { mkdir -p "$r$(dirname "$real")"; cp -a "$real" "$r$real"; }; \
+    done; \
+    cp -a "$(dirname "$fc")"/libfontconfig.so* "$r$(dirname "$fc")/"; \
+    cp -a /etc/fonts "$r/etc/fonts"; \
+    cp -a /usr/share/fonts/truetype "$r/usr/share/fonts/truetype"
 
 RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" no_proxy="${no_proxy:-${NO_PROXY:-}}"; \
     set -eu; \
     case "${TARGETARCH:-amd64}" in \
-      amd64) bd_arch=amd64; herdr_arch=x86_64; lazygit_arch=x86_64; ttt_arch=amd64; uv_triple=x86_64-unknown-linux-gnu; bd_sha="$BD_SHA256_AMD64"; herdr_sha="$HERDR_SHA256_AMD64"; lazygit_sha="$LAZYGIT_SHA256_AMD64"; ttt_sha="$TTT_SHA256_AMD64"; uv_sha="$UV_SHA256_AMD64" ;; \
-      arm64) bd_arch=arm64; herdr_arch=aarch64; lazygit_arch=arm64; ttt_arch=arm64; uv_triple=aarch64-unknown-linux-gnu; bd_sha="$BD_SHA256_ARM64"; herdr_sha="$HERDR_SHA256_ARM64"; lazygit_sha="$LAZYGIT_SHA256_ARM64"; ttt_sha="$TTT_SHA256_ARM64"; uv_sha="$UV_SHA256_ARM64" ;; \
+      amd64) bd_arch=amd64; herdr_arch=x86_64; lazygit_arch=x86_64; ttt_arch=amd64; uv_triple=x86_64-unknown-linux-gnu; plantuml_arch=amd64; bd_sha="$BD_SHA256_AMD64"; herdr_sha="$HERDR_SHA256_AMD64"; lazygit_sha="$LAZYGIT_SHA256_AMD64"; ttt_sha="$TTT_SHA256_AMD64"; uv_sha="$UV_SHA256_AMD64"; plantuml_sha="$PLANTUML_SHA256_AMD64" ;; \
+      arm64) bd_arch=arm64; herdr_arch=aarch64; lazygit_arch=arm64; ttt_arch=arm64; uv_triple=aarch64-unknown-linux-gnu; plantuml_arch=arm64; bd_sha="$BD_SHA256_ARM64"; herdr_sha="$HERDR_SHA256_ARM64"; lazygit_sha="$LAZYGIT_SHA256_ARM64"; ttt_sha="$TTT_SHA256_ARM64"; uv_sha="$UV_SHA256_ARM64"; plantuml_sha="$PLANTUML_SHA256_ARM64" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     workdir="$(mktemp -d)"; cd "$workdir"; \
@@ -186,11 +216,21 @@ RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_prox
     tar -xzf "uv-${uv_triple}.tar.gz"; \
     install -m 0755 "uv-${uv_triple}/uv" /out/bin/uv; \
     install -m 0755 "uv-${uv_triple}/uvx" /out/bin/uvx; \
+    curl -fsSL -o plantuml.zip "https://github.com/plantuml/plantuml/releases/download/v${PLANTUML_VERSION}/native-plantuml-linux-${plantuml_arch}-${PLANTUML_VERSION}.zip"; \
+    echo "${plantuml_sha}  plantuml.zip" | sha256sum -c -; \
+    mkdir -p /out/plantuml; \
+    unzip -q plantuml.zip -d /out/plantuml; \
+    chmod 0755 /out/plantuml/plantuml; \
+    printf '#!/usr/bin/sh\nexec /opt/plantuml/plantuml "$@"\n' > /out/bin/plantuml; \
+    chmod 0755 /out/bin/plantuml; \
     /out/bin/bd version; \
     /out/bin/herdr --version; \
     /out/bin/lazygit --version; \
     /out/bin/ttt --version; \
     /out/bin/uv --version; \
+    # plantuml --version exits non-zero when graphviz `dot` is missing (still
+    # prints the version); grep keeps the check meaningful without failing.
+    /out/plantuml/plantuml --version | grep -F "PlantUML version"; \
     cd /; rm -rf "$workdir"
 
 FROM builder-tools AS collector
@@ -203,6 +243,14 @@ COPY --from=agent-tools /out/bin/lazygit /usr/local/bin/lazygit
 COPY --from=agent-tools /out/bin/ttt /usr/local/bin/ttt
 COPY --from=agent-tools /out/bin/uv /usr/local/bin/uv
 COPY --from=agent-tools /out/bin/uvx /usr/local/bin/uvx
+COPY --from=agent-tools /out/bin/plantuml /usr/local/bin/plantuml
+# GraalVM native image + its AWT/font helper .so files (loaded via $ORIGIN, so
+# they must sit next to the binary). The /usr/local/bin/plantuml wrapper above
+# execs /opt/plantuml/plantuml; the binary's own ldd deps (libz, libc) are
+# already collected via node/python.
+COPY --from=agent-tools /out/plantuml /opt/runtime-rootfs/opt/plantuml
+# fontconfig + DejaVu fonts staged by agent-tools (see comment there).
+COPY --from=agent-tools /out/fonts-rootfs/ /opt/runtime-rootfs/
 RUN ln -s bd /usr/local/bin/beads
 
 ARG USER_UID=1000
@@ -211,7 +259,7 @@ ARG USER_GID=1000
 RUN mkdir -p /opt/runtime-rootfs && \
     /usr/local/bin/collect-runtime-deps.sh /opt/runtime-rootfs \
       opencode node npm python3 git \
-      bd beads herdr lazygit ttt bdui uv uvx \
+      bd beads herdr lazygit ttt bdui uv uvx plantuml \
       /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-https \
       mkdir find grep rg jq cat head tail sed awk \
       ls cp mv rm chmod wc sort cut env date dirname basename sh
@@ -235,6 +283,12 @@ RUN cd /opt/runtime-rootfs && \
     done && \
     rm -rf lib lib64 && \
     [ -L usr/bin/sh ] && [ -x ".$(readlink usr/bin/sh)" ]
+
+# The copied /etc/ld.so.cache comes from the builder and misses libraries that
+# were staged into the rootfs afterwards (e.g. plantuml's fontconfig stack,
+# which lives in /usr/lib/<triplet> and is dlopen'd without an rpath).
+# Regenerate the cache for the runtime rootfs so those lookups resolve.
+RUN ldconfig -r /opt/runtime-rootfs
 
 RUN mkdir -p /opt/runtime-rootfs/app/.local/share /opt/runtime-rootfs/app/.local/state /opt/runtime-rootfs/app/.config/opencode /opt/runtime-rootfs/app/.cache && \
     mkdir -p /opt/runtime-rootfs/opt && \
