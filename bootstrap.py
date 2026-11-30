@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 
@@ -26,6 +27,43 @@ SUPPORTED_SECRET_NAMES = {
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
 }
+AUDIT_LOG_ENABLED = os.environ.get("OPENCODE_AUDIT_LOG") == "1"
+
+
+def audit_log(event: str, **kwargs: object) -> None:
+    """Log audit event to XDG_STATE_HOME/opencode/audit.log in JSON format.
+    
+    Disabled by default; enable with OPENCODE_AUDIT_LOG=1 environment variable.
+    Useful for compliance (HIPAA, SOC2) and incident investigation.
+    
+    Args:
+        event: Event name (e.g., 'secrets_loaded', 'bootstrap_start')
+        **kwargs: Additional event data to log
+    """
+    if not AUDIT_LOG_ENABLED:
+        return
+    
+    xdg_state = Path(os.environ.get("XDG_STATE_HOME", str(Path.home() / ".local" / "state")))
+    audit_dir = xdg_state / "opencode"
+    audit_file = audit_dir / "audit.log"
+    
+    try:
+        audit_dir.mkdir(parents=True, exist_ok=True)
+        
+        entry = {
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "event": event,
+            "pid": os.getpid(),
+            "user": os.environ.get("USER", "unknown"),
+            **kwargs,
+        }
+        
+        with open(audit_file, "a", encoding="utf-8") as f:
+            json.dump(entry, f)
+            f.write("\n")
+    except Exception as e:
+        # Fail silently if audit logging has issues (don't block bootstrap)
+        print(f"warning: audit logging failed: {e}", file=sys.stderr)
 
 
 def env_var_name(secret_name: str) -> str:
@@ -38,6 +76,8 @@ def load_secrets(secrets_dir: Path = SECRETS_DIR, environ: dict[str, str] | None
 
     environ = os.environ if environ is None else environ
     seen: dict[str, str] = {}  # normalized env var -> original filename
+    loaded_secrets: list[str] = []
+    
     for entry in secrets_dir.iterdir():
         if not entry.is_file():
             continue
@@ -51,6 +91,10 @@ def load_secrets(secrets_dir: Path = SECRETS_DIR, environ: dict[str, str] | None
         seen[name] = entry.name
         value = entry.read_text(encoding="utf-8").rstrip("\r\n")
         environ[name] = value
+        loaded_secrets.append(name)
+    
+    if loaded_secrets:
+        audit_log("secrets_loaded", count=len(loaded_secrets), secrets=loaded_secrets)
 
 
 def beads_auto_init(
@@ -270,18 +314,25 @@ def start_bdui(
 def bootstrap(args: list[str], execvp=os.execvp, environ: dict[str, str] | None = None) -> None:
     environ = os.environ if environ is None else environ
     
+    audit_log("bootstrap_start", args=args)
+    
     # Create healthcheck marker to signal successful bootstrap
     healthcheck_marker = Path("/tmp/opencode-alive")
     healthcheck_marker.touch(exist_ok=True)
     
-    load_secrets()
-    link_vendor_commands(environ)
-    beads_auto_init(environ)
-    start_bdui(environ)
-    args = standalone_args(args)
-    if start_herdr(args, environ, execvp=execvp):
-        return
-    execvp("opencode", ["opencode", *args])
+    try:
+        load_secrets()
+        link_vendor_commands(environ)
+        beads_auto_init(environ)
+        start_bdui(environ)
+        args = standalone_args(args)
+        audit_log("bootstrap_complete", args=args)
+        if start_herdr(args, environ, execvp=execvp):
+            return
+        execvp("opencode", ["opencode", *args])
+    except Exception as e:
+        audit_log("bootstrap_error", error=str(e), error_type=type(e).__name__)
+        raise
 
 
 def main() -> None:
