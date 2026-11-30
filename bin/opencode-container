@@ -523,6 +523,8 @@ if [ "${1:-}" = "skills" ]; then
     fi
     exec "$ENGINE" run --rm -i \
         "${USERNS_ARGS[@]}" \
+        --pid=private \
+        --ipc=private \
         --workdir "$SKILL_WORKDIR" \
         --read-only \
         --tmpfs /tmp:exec,size=512m,mode=1777 \
@@ -639,6 +641,8 @@ fi
 # ponytail: --memory/--cpus need cgroup v2 + systemd user session, else rootless podman warns and ignores them
 "$ENGINE" run --rm $RUN_FLAGS \
     "${USERNS_ARGS[@]}" \
+    --pid=private \
+    --ipc=private \
     --workdir /workspace \
     --read-only \
     --tmpfs /tmp:exec,size=512m,mode=1777 \
