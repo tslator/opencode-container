@@ -269,6 +269,11 @@ def start_bdui(
 
 def bootstrap(args: list[str], execvp=os.execvp, environ: dict[str, str] | None = None) -> None:
     environ = os.environ if environ is None else environ
+    
+    # Create healthcheck marker to signal successful bootstrap
+    healthcheck_marker = Path("/tmp/opencode-alive")
+    healthcheck_marker.touch(exist_ok=True)
+    
     load_secrets()
     link_vendor_commands(environ)
     beads_auto_init(environ)

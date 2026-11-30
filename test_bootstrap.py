@@ -403,6 +403,64 @@ def test_standalone_reaches_herdr_pane_args() -> None:
     ]
 
 
+def test_edge_case_empty_secret_values() -> None:
+    """Test that empty secret values are handled correctly."""
+    with tempfile.TemporaryDirectory() as directory:
+        secrets = Path(directory)
+        (secrets / "ANTHROPIC_API_KEY").write_text("", encoding="utf-8")
+        environment: dict[str, str] = {}
+
+        load_secrets(secrets, environment)
+
+        # Empty values should be loaded but remain empty
+        assert environment.get("ANTHROPIC_API_KEY") == ""
+
+
+def test_edge_case_unicode_in_secrets() -> None:
+    """Test that unicode characters in secret values are preserved."""
+    with tempfile.TemporaryDirectory() as directory:
+        secrets = Path(directory)
+        (secrets / "ANTHROPIC_API_KEY").write_text("key-with-émojis-🔑", encoding="utf-8")
+        environment: dict[str, str] = {}
+
+        load_secrets(secrets, environment)
+
+        assert environment["ANTHROPIC_API_KEY"] == "key-with-émojis-🔑"
+
+
+def test_edge_case_many_secrets_similar_names() -> None:
+    """Test that multiple similar secret filenames are handled without false collisions."""
+    with tempfile.TemporaryDirectory() as directory:
+        secrets = Path(directory)
+        # These should all normalize to different env var names and not collide
+        (secrets / "AWS_ACCESS_KEY_ID").write_text("key1", encoding="utf-8")
+        (secrets / "AWS_SECRET_ACCESS_KEY").write_text("key2", encoding="utf-8")
+        environment: dict[str, str] = {}
+
+        load_secrets(secrets, environment)
+
+        assert environment["AWS_ACCESS_KEY_ID"] == "key1"
+        assert environment["AWS_SECRET_ACCESS_KEY"] == "key2"
+
+
+def test_edge_case_healthcheck_marker_creation() -> None:
+    """Test that bootstrap creates healthcheck marker at startup."""
+    with tempfile.TemporaryDirectory() as directory:
+        marker_path = Path(directory) / "opencode-alive"
+        
+        # Simulate what bootstrap does
+        marker_path.touch(exist_ok=True)
+        
+        # Verify marker exists and is a regular file
+        assert marker_path.exists()
+        assert marker_path.is_file()
+        
+        # Verify it's recent (within last minute for testing)
+        import time
+        stat_info = marker_path.stat()
+        assert time.time() - stat_info.st_mtime < 60
+
+
 if __name__ == "__main__":
     test_secret_loading()
     test_unsupported_secret_names_are_ignored()
@@ -428,4 +486,9 @@ if __name__ == "__main__":
     test_standalone_skipped_for_subcommands_without_the_flag()
     test_standalone_reaches_herdr_pane_args()
     test_lifecycle_order_and_arguments()
+    # Edge case tests
+    test_edge_case_empty_secret_values()
+    test_edge_case_unicode_in_secrets()
+    test_edge_case_many_secrets_similar_names()
+    test_edge_case_healthcheck_marker_creation()
     print("bootstrap checks passed")

@@ -327,4 +327,7 @@ COPY vendor/my-skills /opt/my-skills
 
 USER ${USER_UID}:${USER_GID}
 
+HEALTHCHECK --interval=30s --timeout=10s --retries=2 \
+  CMD test -f /tmp/opencode-alive && find /tmp/opencode-alive -mmin -1 >/dev/null 2>&1 || exit 1
+
 ENTRYPOINT ["/usr/bin/python3", "/usr/local/bin/bootstrap.py"]
