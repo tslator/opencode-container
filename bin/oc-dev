@@ -81,7 +81,11 @@ ensure_vendor() {
     rm -rf "$REPO_DIR/vendor/my-skills"
     mkdir -p "$REPO_DIR/vendor"
     gh repo clone "$MY_SKILLS_REPO" "$REPO_DIR/vendor/my-skills" -- --quiet
-    (cd "$REPO_DIR/vendor/my-skills" && git checkout --quiet "$sha" && rm -rf .git .[!.]*)
+    # Sanitize: drop VCS cruft and the upstream sample opencode.json (its
+    # /workspace/* skill paths are for the my-skills repo's own dev flow and
+    # would be stale, confusing content at /opt/my-skills in the image).
+    (cd "$REPO_DIR/vendor/my-skills" && git checkout --quiet "$sha" \
+        && rm -rf .git .[!.]* && rm -f opencode.json)
     echo "vendored $MY_SKILLS_REPO@$sha"
 }
 

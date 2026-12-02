@@ -42,6 +42,15 @@ if [ "$ENGINE" = podman ]; then
     rm "$TEST_DIR/img.tar"
 fi
 
+# --- Image hygiene: upstream sample opencode.json stripped at vendor time ----
+if "$ENGINE" run --rm --entrypoint /usr/bin/python3 "$IMAGE" \
+        -c 'import os,sys; sys.exit(1 if os.path.exists("/opt/my-skills/opencode.json") else 0)'; then
+    echo "PASS: image has no /opt/my-skills/opencode.json"
+else
+    echo "FAIL: stale sample config /opt/my-skills/opencode.json found in image" >&2
+    exit 1
+fi
+
 # --- Scenario B (global): default config seeds all meta-skills -------------
 cp "$ROOT_DIR/config/opencode.json" "$FAKE_HOME/.opencode-container/config/opencode.json"
 grep -F -- '/opt/skills/meta-skills' \
