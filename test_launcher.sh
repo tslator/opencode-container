@@ -220,6 +220,31 @@ OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
 grep -Fxq "$(readlink -f "$TEST_DIR/workspace")" "$TEST_DIR/home/.opencode-container/bdui-workspaces.txt"
 grep -F "gone" "$TEST_DIR/home/.opencode-container/bdui-workspaces.txt" && exit 1
 
+# first-launch race: .beads appears only after the engine starts (bd init runs
+# inside the container); the background re-check must register it before exit
+mkdir -p "$TEST_DIR/bin_slow"
+cat > "$TEST_DIR/bin_slow/podman" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$ARGS_FILE"
+sleep 5
+EOF
+chmod +x "$TEST_DIR/bin_slow/podman"
+mkdir -p "$TEST_DIR/ws_race"
+rm -f "$TEST_DIR/bdui-post.json"
+ARGS_FILE="$TEST_DIR/args_race" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin_slow:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/ws_race" \
+OPENCODE_CONTAINER_BDUI_HOST_URL="$BDUI_URL" \
+  "$ROOT_DIR/bin/opencode-container" &
+RACE_PID=$!
+sleep 0.5
+mkdir -p "$TEST_DIR/ws_race/.beads"
+wait "$RACE_PID"
+grep -Fxq "$(readlink -f "$TEST_DIR/ws_race")" "$TEST_DIR/home/.opencode-container/bdui-workspaces.txt"
+grep -Fq 'ws_race' "$TEST_DIR/bdui-post.json"
+
 # --- bdui-service subcommand --------------------------------------------------
 cat > "$TEST_DIR/bin/systemctl" <<'EOF'
 #!/usr/bin/env bash

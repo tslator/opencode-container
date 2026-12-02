@@ -205,7 +205,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now bdui
 ```
 
-Then just use `opencode-container` normally: whenever the workspace has a `.beads/` directory and the host service answers on `http://127.0.0.1:3000`, the launcher POSTs `register-workspace` with the host paths and appends the workspace to `bdui-workspaces.txt`, so it appears in the dropdown at <http://127.0.0.1:3000> — and reappears after `systemctl --user restart bdui` or a reboot. The check is a 1-second probe; with no service running the launcher is silent and unaffected. Set `OPENCODE_CONTAINER_BDUI_HOST_URL` to point at a different URL, and skip auto-registration entirely by passing `--bdui` (container-private server takes precedence).
+Then just use `opencode-container` normally: whenever the workspace has a `.beads/` directory and the host service answers on `http://127.0.0.1:3000`, the launcher POSTs `register-workspace` with the host paths and appends the workspace to `bdui-workspaces.txt`, so it appears in the dropdown at <http://127.0.0.1:3000> — and reappears after `systemctl --user restart bdui` or a reboot. The check is a 1-second probe; with no service running the launcher is silent and unaffected. On a workspace's very first launch `.beads/` may not exist yet (the container's `bd init` creates it a few seconds after startup), so the launcher keeps re-checking in the background while the container runs and registers the workspace as soon as `.beads/` appears. Set `OPENCODE_CONTAINER_BDUI_HOST_URL` to point at a different URL, and skip auto-registration entirely by passing `--bdui` (container-private server takes precedence).
 
 ### Bundled terminal tools: lazygit and ttt
 

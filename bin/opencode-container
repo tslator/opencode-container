@@ -577,15 +577,31 @@ mkdir -p "$ws_root/share" "$ws_root/state" "$ws_root/plans"
 # dropdown and record it for re-registration after service restarts. Skipped
 # when --bdui chose the container-private server instead. Silent no-op when no
 # service is running. Override the URL with OPENCODE_CONTAINER_BDUI_HOST_URL.
-if [ "$BDUI_OPTIN" != 1 ] && [ -d "$WORKSPACE/.beads" ] && command -v curl >/dev/null 2>&1; then
-    bdui_host_url="${OPENCODE_CONTAINER_BDUI_HOST_URL:-http://127.0.0.1:3000}"
-    if curl -sf -m 1 "$bdui_host_url/api/workspaces" >/dev/null 2>&1; then
-        bdui_list="$ocd_dir/bdui-workspaces.txt"
-        grep -Fxq "$WORKSPACE" "$bdui_list" 2>/dev/null || echo "$WORKSPACE" >> "$bdui_list"
-        curl -sf -m 2 -X POST "$bdui_host_url/api/register-workspace" \
-            -H 'content-type: application/json' \
-            -d "{\"path\":\"$WORKSPACE\",\"database\":\"$WORKSPACE/.beads\"}" >/dev/null 2>&1 \
-            || echo "warning: host bdui registration failed (continuing)" >&2
+register_host_bdui() {
+    [ -d "$WORKSPACE/.beads" ] || return 0
+    local bdui_host_url="${OPENCODE_CONTAINER_BDUI_HOST_URL:-http://127.0.0.1:3000}"
+    curl -sf -m 1 "$bdui_host_url/api/workspaces" >/dev/null 2>&1 || return 0
+    local bdui_list="$ocd_dir/bdui-workspaces.txt"
+    grep -Fxq "$WORKSPACE" "$bdui_list" 2>/dev/null || echo "$WORKSPACE" >> "$bdui_list"
+    curl -sf -m 2 -X POST "$bdui_host_url/api/register-workspace" \
+        -H 'content-type: application/json' \
+        -d "{\"path\":\"$WORKSPACE\",\"database\":\"$WORKSPACE/.beads\"}" >/dev/null 2>&1 \
+        || echo "warning: host bdui registration failed (continuing)" >&2
+}
+if [ "$BDUI_OPTIN" != 1 ] && command -v curl >/dev/null 2>&1; then
+    register_host_bdui
+    # First-launch race: --beads creates .beads/ inside the container (bd init
+    # in bootstrap) seconds after the engine starts, so a workspace's very
+    # first launch would otherwise never register. Re-check in the background
+    # while the container runs; killed when the launcher exits below.
+    if [ ! -d "$WORKSPACE/.beads" ]; then
+        (
+            for _ in $(seq 1 300); do
+                sleep 2
+                if [ -d "$WORKSPACE/.beads" ]; then register_host_bdui; break; fi
+            done
+        ) &
+        BDUI_WATCH_PID=$!
     fi
 fi
 
@@ -639,6 +655,7 @@ if [ "$HOST_ACCESS" = 1 ]; then
 fi
 
 # ponytail: --memory/--cpus need cgroup v2 + systemd user session, else rootless podman warns and ignores them
+engine_status=0
 "$ENGINE" run --rm $RUN_FLAGS \
     "${USERNS_ARGS[@]}" \
     --pid=private \
@@ -661,4 +678,7 @@ fi
     -v "$ws_root/state:/app/.local/state:rw,Z" \
     -v "$ws_root/plans:/app/.claude/plans:rw,Z" \
     -v "$WORKSPACE:/workspace:rw,Z" \
-    opencode-container:latest "$@"
+    opencode-container:latest "$@" || engine_status=$?
+# Stop the first-launch bdui watcher once the session ends (no orphan pollers).
+[ -n "${BDUI_WATCH_PID:-}" ] && kill "$BDUI_WATCH_PID" 2>/dev/null || true
+exit "$engine_status"
