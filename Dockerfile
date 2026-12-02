@@ -262,7 +262,11 @@ RUN mkdir -p /opt/runtime-rootfs && \
       bd beads herdr lazygit ttt bdui uv uvx plantuml \
       /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-https \
       mkdir find grep rg jq cat head tail sed awk \
-      ls cp mv rm chmod wc sort cut env date dirname basename sh
+      ls cp mv rm chmod wc sort cut env date dirname basename \
+      # GNU timeout: bd's git hook shims (core.hooksPath=.beads/hooks) wrap
+      # `bd hooks run` with timeout/gtimeout or perl to enforce
+      # BEADS_HOOK_TIMEOUT; without any backend they warn and run unbounded.
+      timeout sh
 
 RUN cd /opt/runtime-rootfs && \
     for dir in bin sbin; do \
