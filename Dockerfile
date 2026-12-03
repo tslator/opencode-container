@@ -221,7 +221,10 @@ RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_prox
     mkdir -p /out/plantuml; \
     unzip -q plantuml.zip -d /out/plantuml; \
     chmod 0755 /out/plantuml/plantuml; \
-    printf '#!/usr/bin/sh\nexec /opt/plantuml/plantuml "$@"\n' > /out/bin/plantuml; \
+    # Force -headless (the native image reports a display even without one, so
+    # bare invocations would try to open the Swing GUI and crash with
+    # HeadlessException); no args prints usage instead of the GUI.
+    printf '#!/usr/bin/sh\nif [ "$#" -eq 0 ]; then exec /opt/plantuml/plantuml -help; fi\nexec /opt/plantuml/plantuml -headless "$@"\n' > /out/bin/plantuml; \
     chmod 0755 /out/bin/plantuml; \
     /out/bin/bd version; \
     /out/bin/herdr --version; \

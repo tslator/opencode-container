@@ -222,7 +222,7 @@ plantuml -tpng diagram.puml
 echo '@startuml\nA -> B\n@enduml' | plantuml -tsvg -pipe > out.svg
 ```
 
-The binary and its helper libraries live at `/opt/plantuml/` (`/usr/local/bin/plantuml` is a thin wrapper). A small fontconfig setup with DejaVu fonts is bundled so text measurement works; `-tsvg` output is still the most reliable. Graphviz (`dot`) is **not** bundled, so diagram types that need its layout engine (class, state, component, …) need `!pragma layout smetana`; sequence and use-case diagrams work out of the box. Diagrams can also be piped through the plantuml server protocol, but no server is bundled — rendering is local.
+The binary and its helper libraries live at `/opt/plantuml/` (`/usr/local/bin/plantuml` is a thin wrapper that forces `-headless` and prints usage instead of the unusable Swing GUI when called with no arguments — bare `plantuml` would otherwise die with `java.awt.HeadlessException`). A small fontconfig setup with DejaVu fonts is bundled so text measurement works; `-tsvg` output is still the most reliable. Graphviz (`dot`) is **not** bundled, so diagram types that need its layout engine (class, state, component, …) need `!pragma layout smetana`; sequence and use-case diagrams work out of the box. Diagrams can also be piped through the plantuml server protocol, but no server is bundled — rendering is local.
 
 To iterate on either binary without rebuilding the image, drop a replacement in `~/.opencode-container/bin/` (e.g. `~/.opencode-container/bin/lazygit`); it is mounted read-only at `/opt/host-tools` and takes PATH precedence.
 
