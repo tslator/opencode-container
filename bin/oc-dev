@@ -8,6 +8,7 @@
 #   build-builder-tools    Build the debug builder-tools stage image
 #   build-latest           Build the latest OpenCode npm release and tag it latest
 #   tag-latest VERSION     Tag an already-built VERSION as :latest
+#   test [--e2e]           Run unit/integration tests and optional container E2E
 #   shell                  Interactive debug shell (builder-tools stage, has bash)
 #   skills                 Re-vendor the pinned my-skills checkout (requires gh)
 #   skills-bump            Re-pin vendor/my-skills.sha to upstream HEAD
@@ -44,6 +45,8 @@ Commands:
   build-latest           Look up the latest OpenCode npm release, build it,
                          and tag it as :latest (needs curl + jq)
   tag-latest VERSION     Tag opencode-container:VERSION as :latest
+  test [--e2e]           Run Python and shell integration tests; include
+                         container E2E tests with --e2e
   shell                  Interactive debug shell in the builder-tools image
                          (mounts homebase/config/workspace/secrets from the repo)
   skills                 Re-vendor vendor/my-skills at the vendor/my-skills.sha
@@ -130,6 +133,32 @@ cmd_tag_latest() {
     "$ENGINE" tag "opencode-container:$version" opencode-container:latest
 }
 
+cmd_test() {
+    local run_e2e=0
+    [ "$#" -le 1 ] || die "too many test options (see oc-dev test --help)"
+    case "${1:-}" in
+        --help|-h) cmd_usage ;;
+        "") ;;
+        --e2e) run_e2e=1 ;;
+        *) die "unknown test option '${1}' (see oc-dev test --help)" ;;
+    esac
+    command -v uv >/dev/null 2>&1 || die "uv required for tests"
+
+    (
+        cd "$REPO_DIR"
+        uv sync --frozen --group dev
+        uv run pytest
+        bash tests/integration/test_launcher.sh
+        bash tests/integration/test_config.sh
+        bash tests/integration/test_collect_runtime_deps.sh
+        if [ "$run_e2e" -eq 1 ]; then
+            bash tests/e2e/test_commands_e2e.sh
+            bash tests/e2e/test_skills_e2e.sh
+            bash tests/e2e/test_beads_e2e.sh
+        fi
+    )
+}
+
 cmd_build_latest() {
     case "${1:-}" in --help) cmd_usage ;; esac
     command -v curl >/dev/null 2>&1 || die "curl required for build-latest"
@@ -204,6 +233,7 @@ main() {
         build-builder-tools) cmd_build_builder_tools "$@" ;;
         build-latest) cmd_build_latest "$@" ;;
         tag-latest) cmd_tag_latest "$@" ;;
+        test) cmd_test "$@" ;;
         shell) cmd_shell "$@" ;;
         skills) cmd_skills "$@" ;;
         skills-bump) cmd_skills_bump "$@" ;;

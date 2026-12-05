@@ -16,6 +16,15 @@ Final image is `gcr.io/distroless/base-debian13`:
 - Available commands: `sh mkdir find grep rg jq cat head tail sed awk echo ls cp mv rm chmod wc sort cut env pwd date dirname basename timeout`
 - Python 3, Node 24, git, `bd`/`beads` (beads), `bdui` (beads-ui web server, `--bdui` launcher flag), `herdr`, `lazygit`, `ttt` (terminal editor), `plantuml` (official GraalVM native binary; no graphviz — prefer `-tsvg` and `!pragma layout smetana`), and `uv`/`uvx` (Python package/project manager) also available
 
+## Development tests
+
+- `bin/oc-dev test` — frozen `uv`/pytest sync plus host-side integration tests
+- `bin/oc-dev test --e2e` — also run built-image E2E suites
+- Python tests live in `tests/unit/`; shell integration/E2E tests live in
+  `tests/integration/` and `tests/e2e/`
+- `bootstrap.py` stays at the repository root and remains a standalone
+  stdlib-only runtime script copied directly into the image
+
 ## Commit messages
 
 Use conventional commits for persistent, searchable history:

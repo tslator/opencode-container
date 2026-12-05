@@ -16,6 +16,7 @@ Run it with the canonical launcher:
 
 - [Podman](https://podman.io/docs/installation) or [Docker](https://docs.docker.com/get-docker/) installed on your machine.
 - Bash (the `bin/oc-dev` helper; no task runner to install)
+- `uv` for reproducible Python development/test dependencies
 - `curl` and `jq` (required for `bin/oc-dev build-latest`)
 
 ### Quick Start
@@ -410,6 +411,8 @@ reaching host-run services such as model gateways.
 
 ```bash
 bin/oc-dev --help                       # list all commands
+bin/oc-dev test                         # Python + shell integration tests
+bin/oc-dev test --e2e                   # also run container E2E tests
 bin/oc-dev build                        # Build with auto-detected UID/GID
 bin/oc-dev build 2.0.9                  # Build a specific OpenCode version
 bin/oc-dev build-latest                 # Build the latest OpenCode release
@@ -417,6 +420,13 @@ bin/oc-dev tag-latest 2.0.9             # Tag a built version as latest
 bin/oc-dev shell                        # Debug shell (builder-tools stage with bash)
 bin/oc-dev clean                        # Remove image
 ```
+
+For Python-only validation, run `uv sync --frozen --group dev` once and
+`uv run pytest`. Test sources are grouped under `tests/unit`,
+`tests/integration`, and `tests/e2e`. `uv` and `pytest` are maintainer tooling;
+the deployed Bootstrap remains the stdlib-only
+[`bootstrap.py`](./bootstrap.py), copied directly into the image. Runtime `uv`
+is still available inside the image for user projects.
 
 The version examples above match `ARG OPENCODE_VERSION` in the Dockerfile; check there for the current default. The binary is pinned by tarball hash (`ARG OPENCODE_SHA256`); `bin/oc-dev build <version>` overrides both (empty hash falls back to the npm registry's integrity check). To bump manually: fetch the new hash with `curl -fsSL "https://registry.npmjs.org/@opencode%2fcli-linux-x64/-/cli-linux-x64-<version>.tgz" | sha256sum`.
 

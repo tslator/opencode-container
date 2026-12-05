@@ -17,6 +17,10 @@ npm-debug.log*
 
 # Python
 __pycache__/
+.coverage
+.pytest_cache/
+.venv/
+htmlcov/
 
 # Environment
 .env

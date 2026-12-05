@@ -1,5 +1,5 @@
 #!/bin/bash
-# E2E test for bead-pilot integration inside container
+# E2E test for bead-pilot integration inside container.
 # Tests the full beads workflow: create, work, close
 
 set -eu

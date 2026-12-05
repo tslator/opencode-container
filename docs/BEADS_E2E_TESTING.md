@@ -292,7 +292,7 @@ docker run --rm -v /path/to/repo:/workspace -w /workspace \
 Run all tests automatically:
 
 ```bash
-./test_beads_e2e.sh opencode-container:latest
+./tests/e2e/test_beads_e2e.sh opencode-container:latest
 ```
 
 Expected output:
@@ -330,8 +330,8 @@ Expected output:
 - Performance acceptable (100+ beads, <5s operations)
 
 ✅ **Code quality:**
-- Bootstrap tests pass (`python test_bootstrap.py`)
-- E2E script has no syntax errors (`bash -n test_beads_e2e.sh`)
+- Bootstrap tests pass (`uv run pytest`)
+- E2E script has no syntax errors (`bash -n tests/e2e/test_beads_e2e.sh`)
 - Logs are clear and actionable
 
 ✅ **Documentation:**
@@ -354,12 +354,12 @@ docker ps
 
 ### Quick Test
 ```bash
-./test_beads_e2e.sh
+./tests/e2e/test_beads_e2e.sh
 ```
 
 ### Verbose Test
 ```bash
-bash -x test_beads_e2e.sh
+bash -x tests/e2e/test_beads_e2e.sh
 ```
 
 ### Specific Scenario
@@ -399,7 +399,7 @@ Add to `.github/workflows/release.yml`:
         run: docker build -t opencode-container:latest .
 
       - name: Run E2E tests
-        run: ./test_beads_e2e.sh opencode-container:latest
+        run: ./tests/e2e/test_beads_e2e.sh opencode-container:latest
 ```
 
 ---

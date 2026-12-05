@@ -130,7 +130,7 @@ OPENCODE_CONTAINER_BDUI_PORT=3100
 
 ## Tests
 
-Extend `test_launcher.sh` (or a new `test_config.sh`):
+Extend `tests/integration/test_launcher.sh` (or a new `tests/integration/test_config.sh`):
 
 - config file sets defaults; CLI flag overrides config file
 - project file overrides user file; user file overrides env var

@@ -33,7 +33,7 @@ Sourced by both `bin/opencode-container` and `bin/oc-dev`:
 - `die()`
 
 Refactor `bin/opencode-container` to source it (behavior-identical).
-Regression gate: `test_launcher.sh`.
+Regression gate: `tests/integration/test_launcher.sh`.
 
 ## Phase 2 — `bin/oc-dev` subcommands
 
@@ -58,7 +58,8 @@ file-target dependency explicitly.
 
 ## Phase 3 — validation (Makefile untouched throughout)
 
-- `test_launcher.sh`, `test_skills_e2e.sh`, `test_bootstrap.py` pass after Phase 1.
+- `tests/integration/test_launcher.sh`, `tests/e2e/test_skills_e2e.sh`, and
+  `uv run pytest` pass after Phase 1.
 - Equivalence: `oc-dev build` vs `make build` produce identical tags/build args
   (inspect with `bash -x` or an engine shim); `oc-dev shell` reaches bash;
   proxy matrix (unset / set / credentials-rejected) matches Makefile `$(error)`
@@ -68,7 +69,8 @@ file-target dependency explicitly.
 ## Phase 4 — cutover (separate change, after sign-off)
 
 Update all `make` references: `README.md` (~15), `AGENTS.md`, `CLAUDE.md`,
-`Dockerfile:252` comment, `docs/plan-skills-in-image.md`, `test_skills_e2e.sh:9`.
+`Dockerfile:252` comment, `docs/plan-skills-in-image.md`,
+`tests/e2e/test_skills_e2e.sh:9`.
 Delete `Makefile` in its own `chore:` commit.
 
 ## Beads

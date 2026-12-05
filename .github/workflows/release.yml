@@ -22,11 +22,19 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Run bootstrap tests
-        run: python test_bootstrap.py
+      - name: Install uv
+        run: python -m pip install uv==0.13.9
 
-      - name: Run launcher tests
-        run: ./test_launcher.sh
+      - name: Sync Python development dependencies
+        run: uv sync --frozen --group dev
+
+      - name: Run Python tests
+        run: uv run pytest
+
+      - name: Run launcher and config tests
+        run: |
+          bash tests/integration/test_launcher.sh
+          bash tests/integration/test_config.sh
 
       - name: Build builder-tools stage
         run: docker build --target builder-tools -t opencode-container:builder-tools .
@@ -40,7 +48,7 @@ jobs:
           docker build --target builder-tools -t opencode-container:builder-tools-custom-ca .
 
       - name: Run runtime collector tests
-        run: docker run --rm -v "$PWD:/work" -w /work opencode-container:builder-tools-custom-ca bash test_collect_runtime_deps.sh
+        run: docker run --rm -v "$PWD:/work" -w /work opencode-container:builder-tools-custom-ca bash tests/integration/test_collect_runtime_deps.sh
 
   scan-vulnerabilities:
     needs: test
