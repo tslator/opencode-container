@@ -224,7 +224,7 @@ def test_herdr_skipped_without_binary() -> None:
 
 def test_herdr_start_sequence_and_attach() -> None:
     events: list[str] = []
-    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"}}}')
+    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"},"tab":{"tab_id":"w1:t1"}}}')
     statuses = iter(
         [FakeResult(stdout="status: not running\n"), FakeResult(stdout="status: running\n")]
     )
@@ -236,7 +236,7 @@ def test_herdr_start_sequence_and_attach() -> None:
         if cmd[:2] == ["herdr", "workspace"]:
             events.append("workspace")
             return created
-        if cmd[:2] == ["herdr", "pane"]:
+        if cmd[:2] == ["herdr", "tab"]:
             events.append(f"rename:{' '.join(cmd)}")
             return FakeResult()
         events.append(f"start:{' '.join(cmd)}")
@@ -261,7 +261,7 @@ def test_herdr_start_sequence_and_attach() -> None:
             "status",
             "status",
             "workspace",
-            "rename:herdr pane rename w1:p1 main session",
+            "rename:herdr tab rename w1:t1 main session",
             "start:herdr agent start main --kind opencode --pane w1:p1 -- --model test",
             "exec:herdr",
         ]
@@ -270,10 +270,10 @@ def test_herdr_start_sequence_and_attach() -> None:
         assert (Path(tmp) / "herdr-config" / "herdr").is_dir()
 
 
-def test_herdr_pane_label_options() -> None:
+def test_herdr_tab_label_options() -> None:
     def collect(environ_extra: dict[str, str]) -> list[str]:
         events: list[str] = []
-        created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"}}}')
+        created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"},"tab":{"tab_id":"w1:t1"}}}')
 
         def run(cmd, **kwargs):
             if cmd[:2] == ["herdr", "status"]:
@@ -296,26 +296,26 @@ def test_herdr_pane_label_options() -> None:
                 workspace=Path("/workspace"),
                 get_terminal_size=lambda: TERMINAL_SIZE,
             )
-        return [e for e in events if e.startswith("herdr pane rename")]
+        return [e for e in events if e.startswith("herdr tab rename")]
 
     # default label
-    assert collect({}) == ["herdr pane rename w1:p1 main session"]
+    assert collect({}) == ["herdr tab rename w1:t1 main session"]
     # custom label
-    assert collect({"OPENCODE_CONTAINER_PANE_LABEL": "work"}) == ["herdr pane rename w1:p1 work"]
+    assert collect({"OPENCODE_CONTAINER_TAB_LABEL": "work"}) == ["herdr tab rename w1:t1 work"]
     # empty label keeps herdr's default numbering
-    assert collect({"OPENCODE_CONTAINER_PANE_LABEL": ""}) == []
+    assert collect({"OPENCODE_CONTAINER_TAB_LABEL": ""}) == []
 
 
-def test_herdr_pane_rename_failure_does_not_block() -> None:
+def test_herdr_tab_rename_failure_does_not_block() -> None:
     events: list[str] = []
-    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"}}}')
+    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"},"tab":{"tab_id":"w1:t1"}}}')
 
     def run(cmd, **kwargs):
         if cmd[:2] == ["herdr", "status"]:
             return FakeResult(stdout="status: running\n")
         if cmd[:2] == ["herdr", "workspace"]:
             return created
-        if cmd[:2] == ["herdr", "pane"]:
+        if cmd[:2] == ["herdr", "tab"]:
             failed = FakeResult(returncode=1)
             failed.stderr = "boom"
             return failed
@@ -448,7 +448,7 @@ def test_standalone_skipped_for_subcommands_without_the_flag() -> None:
 
 def test_standalone_reaches_herdr_pane_args() -> None:
     events: list[str] = []
-    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"}}}')
+    created = FakeResult(stdout='{"result":{"root_pane":{"pane_id":"w1:p1"},"tab":{"tab_id":"w1:t1"}}}')
 
     def run(cmd, **kwargs):
         if cmd[:2] == ["herdr", "status"]:
@@ -471,7 +471,7 @@ def test_standalone_reaches_herdr_pane_args() -> None:
             get_terminal_size=lambda: TERMINAL_SIZE,
         )
     assert events == [
-        "herdr pane rename w1:p1 main session",
+        "herdr tab rename w1:t1 main session",
         "herdr agent start main --kind opencode --pane w1:p1 -- --standalone --model test",
     ]
 

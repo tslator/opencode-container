@@ -17,6 +17,7 @@
 #   --memory            Set memory limit (default: 4g, e.g., --memory 8g)
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
 #   --host-access       Add the engine's host alias so the container can reach host services
+#   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --config NAME|PATH  Load options from a config file: NAME resolves to
 #                       ~/.opencode-container/profiles/NAME.conf; a value
 #                       containing / is used as a path. Wins over the
@@ -66,6 +67,8 @@ Options:
       --memory SIZE    Set memory limit (default: 4g, e.g., --memory 8g)
       --cpus N         Set CPU count (default: 4, e.g., --cpus 8)
       --host-access    Add the engine's host alias so the container can reach host services
+      --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
+                       empty keeps herdr's "1")
       --config NAME|PATH
                        Load options from a config file. NAME resolves to
                        ~/.opencode-container/profiles/NAME.conf; a value
@@ -94,7 +97,7 @@ Configuration:
     OPENCODE_ENABLE_EXA=1            -w/--websearch
     OPENCODE_EXPERIMENTAL=1          -e/--experimental
     OPENCODE_CONTAINER_HOST_ACCESS=1 --host-access
-    OPENCODE_CONTAINER_PANE_LABEL=S  herdr pane label (default: "main session")
+    OPENCODE_CONTAINER_TAB_LABEL=S     herdr tab label (default: "main session")
     MEMORY_LIMIT=8g                  --memory 8g
     CPU_LIMIT=8                      --cpus 8
 
@@ -109,7 +112,7 @@ Environment:
   OPENCODE_CONTAINER_BDUI    set to 1 to enable --bdui by default
   OPENCODE_CONTAINER_BDUI_PORT  default host port for --bdui
   OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
-  OPENCODE_CONTAINER_PANE_LABEL   herdr pane label for the OpenCode pane
+  OPENCODE_CONTAINER_TAB_LABEL    herdr tab label for the OpenCode tab
                                   (default: "main session"; empty keeps "1")
   OPENCODE_ENABLE_EXA        set to 1 to enable --websearch by default
   OPENCODE_EXPERIMENTAL      set to 1 to enable --experimental by default
@@ -170,13 +173,13 @@ opt_meta() {
         websearch)    echo "WEBSEARCH_OPTIN:OPENCODE_ENABLE_EXA" ;;
         experimental) echo "EXPERIMENTAL_OPTIN:OPENCODE_EXPERIMENTAL" ;;
         host_access)  echo "HOST_ACCESS_OPTIN:OPENCODE_CONTAINER_HOST_ACCESS" ;;
-        pane_label)   echo "PANE_LABEL:OPENCODE_CONTAINER_PANE_LABEL" ;;
+        tab_label)    echo "TAB_LABEL:OPENCODE_CONTAINER_TAB_LABEL" ;;
         memory)       echo "MEMORY_LIMIT:MEMORY_LIMIT" ;;
         cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access pane_label memory cpus"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label memory cpus"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -189,7 +192,7 @@ opt_for_key() {
         OPENCODE_ENABLE_EXA)            echo websearch ;;
         OPENCODE_EXPERIMENTAL)          echo experimental ;;
         OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
-        OPENCODE_CONTAINER_PANE_LABEL)  echo pane_label ;;
+        OPENCODE_CONTAINER_TAB_LABEL)   echo tab_label ;;
         MEMORY_LIMIT)                   echo memory ;;
         CPU_LIMIT)                      echo cpus ;;
         *) echo "warning: $1: unknown key: $2" >&2 ;;
@@ -245,7 +248,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-PANE_LABEL=""; MEMORY_LIMIT=""; CPU_LIMIT=""
+TAB_LABEL=""; MEMORY_LIMIT=""; CPU_LIMIT=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -291,6 +294,11 @@ while [[ $# -gt 0 ]]; do
         --host-access)
             opt_set host_access HOST_ACCESS_OPTIN 1 cli 4
             shift
+            ;;
+        --tab-label)
+            [ "$#" -ge 2 ] || { echo "error: --tab-label requires a value" >&2; exit 2; }
+            opt_set tab_label TAB_LABEL "$2" cli 4
+            shift 2
             ;;
         --bdui)
             opt_set bdui BDUI_OPTIN 1 cli 4
@@ -380,7 +388,7 @@ setup_state_dirs() {
 #OPENCODE_ENABLE_EXA=1
 #OPENCODE_EXPERIMENTAL=1
 #OPENCODE_CONTAINER_HOST_ACCESS=1
-#OPENCODE_CONTAINER_PANE_LABEL=main session
+#OPENCODE_CONTAINER_TAB_LABEL=main session
 #MEMORY_LIMIT=8g
 #CPU_LIMIT=8
 EOF
@@ -630,8 +638,8 @@ ENV_ARGS+=("${PROXY_ENV_ARGS[@]}")
 # Forward the beads/herdr opt-ins (set via flags or host environment)
 [ "$HERDR_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_HERDR=1")
 [ "$BEADS_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_BEADS=1")
-# herdr pane label (bootstrap default: "main session"); empty keeps the default
-[ -n "$PANE_LABEL" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_PANE_LABEL=$PANE_LABEL")
+# herdr tab label (bootstrap default: "main session"); empty keeps herdr default
+[ -n "$TAB_LABEL" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_TAB_LABEL=$TAB_LABEL")
 
 # bdui (beads-ui web server) runs inside the container (bootstrap starts it);
 # publish a per-workspace host port. Hash collisions between concurrent
