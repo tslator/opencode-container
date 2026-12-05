@@ -408,7 +408,7 @@ def test_lifecycle_order_and_arguments() -> None:
     events: list[str] = []
     original_loader = bootstrap.load_secrets
     original_link = bootstrap.link_vendor_commands
-    bootstrap.load_secrets = lambda: events.append("secrets")
+    bootstrap.load_secrets = lambda secrets_dir=None, environ=None: events.append("secrets")
     bootstrap.link_vendor_commands = lambda environ=None: events.append("link")
     try:
         bootstrap.bootstrap(

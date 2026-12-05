@@ -47,19 +47,8 @@ collect_ldd() {
   done <<< "$output"
 }
 
-process() {
-  local resolved; resolved="$(readlink -f "$1")"
-  # Preserve every requested entry, including multiple symlinks to one target.
-  cp_with_parents "$1"
-  [ -n "${PROCESSED[$resolved]:-}" ] && return
-  PROCESSED[$resolved]=1
-  collect_ldd "$1"
-  local shebang; IFS= read -r shebang < "$1" 2>/dev/null || true
-  if [[ "$shebang" == '#!'* ]]; then
-    local interp="${shebang#\#!}"; interp="${interp%% *}"
-    [ -e "$interp" ] || { echo "missing interpreter $interp for $1" >&2; return 1; }
-    process "$interp"
-  fi
+dispatch_interpreter() {
+  local resolved="$1"
   local name; name="$(basename "$resolved")"
   case "$name" in python|python3|python3.*) collect_python "$resolved" ;; esac
   for tool in node nodejs "${NODE_TOOLS[@]}"; do
@@ -67,6 +56,29 @@ process() {
     collect_node
     break
   done
+}
+
+extract_shebang_interpreter() {
+  local shebang; IFS= read -r shebang < "$1" 2>/dev/null || true
+  if [[ "$shebang" == '#!'* ]]; then
+    local interp="${shebang#\#!}"; interp="${interp%% *}"
+    echo "$interp"
+  fi
+}
+
+process() {
+  local resolved; resolved="$(readlink -f "$1")"
+  # Preserve every requested entry, including multiple symlinks to one target.
+  cp_with_parents "$1"
+  [ -n "${PROCESSED[$resolved]:-}" ] && return
+  PROCESSED[$resolved]=1
+  collect_ldd "$1"
+  local interp; interp="$(extract_shebang_interpreter "$1")"
+  if [ -n "$interp" ]; then
+    [ -e "$interp" ] || { echo "missing interpreter $interp for $1" >&2; return 1; }
+    process "$interp"
+  fi
+  dispatch_interpreter "$resolved"
 }
 
 collect_python() {

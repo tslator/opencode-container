@@ -50,15 +50,11 @@ HOST="$HOST_ADDR" PORT="$PORT_NUM" "$node_bin" "$entry" &
 server_pid=$!
 
 # Wait for the HTTP interface before re-registering workspaces.
-i=0
-while [ "$i" -lt 50 ]; do
-    if curl -sf -m 1 "$BASE/api/workspaces" >/dev/null 2>&1; then
-        break
-    fi
-    kill -0 "$server_pid" 2>/dev/null || { wait "$server_pid"; exit 1; }
-    sleep 0.2
-    i=$((i + 1))
-done
+timeout 10 bash -c "while ! curl -sf -m 1 '$BASE/api/workspaces' >/dev/null 2>&1; do sleep 0.2; done" || {
+    kill "$server_pid" 2>/dev/null || true
+    wait "$server_pid" || true
+    exit 1
+}
 
 if [ -f "$LIST" ]; then
     while IFS= read -r ws; do

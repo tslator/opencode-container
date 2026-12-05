@@ -29,6 +29,14 @@ SUPPORTED_SECRET_NAMES = {
 }
 AUDIT_LOG_ENABLED = os.environ.get("OPENCODE_AUDIT_LOG") == "1"
 
+# herdr JSON response field names (for workspace creation responses)
+HERDR_RESPONSE_RESULT = "result"
+HERDR_RESPONSE_ROOT_PANE = "root_pane"
+HERDR_RESPONSE_PANE_ID = "pane_id"
+HERDR_RESPONSE_TAB = "tab"
+HERDR_RESPONSE_TAB_ID = "tab_id"
+HERDR_STATUS_RUNNING = "status: running"
+
 
 def audit_log(event: str, **kwargs: object) -> None:
     """Log audit event to XDG_STATE_HOME/opencode/audit.log in JSON format.
@@ -61,9 +69,15 @@ def audit_log(event: str, **kwargs: object) -> None:
         with open(audit_file, "a", encoding="utf-8") as f:
             json.dump(entry, f)
             f.write("\n")
-    except Exception as e:
-        # Fail silently if audit logging has issues (don't block bootstrap)
-        print(f"warning: audit logging failed: {e}", file=sys.stderr)
+    except IOError as e:
+        # Transient filesystem errors (disk full, permission denied on write).
+        # Log to stderr but don't block bootstrap.
+        print(f"warning: audit logging failed (I/O error): {e}", file=sys.stderr)
+    except (OSError, ValueError, json.JSONDecodeError) as e:
+        # Persistent errors (bad path, unicode issues, JSON encoding).
+        # Log to stderr but don't block bootstrap.
+        error_type = type(e).__name__
+        print(f"warning: audit logging failed ({error_type}): {e}", file=sys.stderr)
 
 
 def env_var_name(secret_name: str) -> str:
@@ -115,11 +129,15 @@ def beads_auto_init(
     if not workspace.is_dir() or (workspace / ".beads").exists():
         return
     if which("bd") is None:
+        audit_log("beads_init_skipped", reason="bd not on PATH")
         print("warning: OPENCODE_CONTAINER_BEADS=1 but bd is not on PATH", file=sys.stderr)
         return
     result = run(["bd", "init", "--quiet", "--role=maintainer"], cwd=str(workspace), check=False)
     if getattr(result, "returncode", 0) != 0:
+        audit_log("beads_init_failed", returncode=result.returncode)
         print(f"warning: bd init exited with status {result.returncode}", file=sys.stderr)
+    else:
+        audit_log("beads_init_success")
 
 
 def link_vendor_commands(
@@ -149,13 +167,17 @@ def link_vendor_commands(
     try:
         if link.is_symlink():
             if link.readlink() != target:
+                audit_log("vendor_commands_link_mismatch", link=str(link), current_target=str(link.readlink()), expected_target=str(target))
                 print(
                     f"warning: {link} points to {link.readlink()}, expected {target}; "
                     "leaving as-is",
                     file=sys.stderr,
                 )
+            else:
+                audit_log("vendor_commands_link_valid", link=str(link), target=str(target))
             return
         if link.exists():
+            audit_log("vendor_commands_link_blocked", link=str(link), reason="already exists as file or directory")
             print(
                 f"warning: {link} is a real file or directory; vendor commands not linked",
                 file=sys.stderr,
@@ -163,7 +185,9 @@ def link_vendor_commands(
             return
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(target, link)
+        audit_log("vendor_commands_link_created", link=str(link), target=str(target))
     except OSError as error:
+        audit_log("vendor_commands_link_error", link=str(link), target=str(target), error=str(error))
         print(f"warning: could not link vendor commands: {error}", file=sys.stderr)
 
 
@@ -211,13 +235,16 @@ def start_herdr(
     if environ.get("OPENCODE_CONTAINER_HERDR") != "1" or environ.get("HERDR_ENV") == "1":
         return False
     if which("herdr") is None:
+        audit_log("herdr_skipped", reason="herdr not on PATH")
         print("warning: OPENCODE_CONTAINER_HERDR=1 but herdr is not on PATH", file=sys.stderr)
         return False
     try:
         size = get_terminal_size()
         if size.columns < 2 or size.lines < 2:
+            audit_log("herdr_skipped", reason="terminal too small")
             return False
     except OSError:
+        audit_log("herdr_skipped", reason="could not get terminal size")
         return False
 
     cwd = str(workspace) if workspace.is_dir() else str(Path.home())
@@ -252,7 +279,7 @@ def start_herdr(
             # `herdr status server` exits 0 even when the server is down;
             # only its stdout is authoritative.
             status = run(["herdr", "status", "server"], capture_output=True, text=True, check=False)
-            if "status: running" in getattr(status, "stdout", ""):
+            if HERDR_STATUS_RUNNING in getattr(status, "stdout", ""):
                 break
             if time.monotonic() > deadline:
                 raise RuntimeError(f"herdr server did not become ready (see {server_log})")
@@ -263,12 +290,13 @@ def start_herdr(
             text=True,
             check=True,
         )
-        pane_id = json.loads(created.stdout)["result"]["root_pane"]["pane_id"]
+        response_data = json.loads(created.stdout)
+        pane_id = response_data[HERDR_RESPONSE_RESULT][HERDR_RESPONSE_ROOT_PANE][HERDR_RESPONSE_PANE_ID]
         # The tab strip labels its first tab "1" by default; rename it so the
         # OpenCode tab is easy to spot. Set OPENCODE_CONTAINER_TAB_LABEL="" to
         # keep herdr's default. Failures only warn: a missing label must never
         # block the launch.
-        tab_id = json.loads(created.stdout)["result"]["tab"]["tab_id"]
+        tab_id = response_data[HERDR_RESPONSE_RESULT][HERDR_RESPONSE_TAB][HERDR_RESPONSE_TAB_ID]
         tab_label = environ.get("OPENCODE_CONTAINER_TAB_LABEL", "main session")
         if tab_label:
             renamed = run(
@@ -279,17 +307,27 @@ def start_herdr(
             )
             if getattr(renamed, "returncode", 0) != 0:
                 detail = (getattr(renamed, "stderr", "") or getattr(renamed, "stdout", "") or "").strip()
+                audit_log("herdr_tab_rename_failed", returncode=renamed.returncode, detail=detail[:200])
                 print(f"warning: herdr tab rename failed (status {renamed.returncode}): {detail[:200]}",
                       file=sys.stderr)
         start = ["herdr", "agent", "start", "main", "--kind", "opencode", "--pane", pane_id]
         if args:
             start += ["--", *args]
         run(start, check=True)
-    except (subprocess.CalledProcessError, KeyError, RuntimeError, ValueError) as error:
-        print(f"warning: herdr startup failed ({error}); starting opencode directly", file=sys.stderr)
+        audit_log("herdr_startup_success")
+    except subprocess.CalledProcessError as error:
+        audit_log("herdr_startup_failed", error_type="CalledProcessError", error=str(error))
+        print(f"warning: herdr startup failed: command failed ({error}); starting opencode directly", file=sys.stderr)
+        return False
+    except (json.JSONDecodeError, KeyError, RuntimeError) as error:
+        error_type = type(error).__name__
+        audit_log("herdr_startup_failed", error_type=error_type, error=str(error))
+        print(f"warning: herdr startup failed: {error_type} ({error}); starting opencode directly", file=sys.stderr)
         return False
 
     execvp("herdr", ["herdr"])
+    # NOTE: execvp() replaces the process, so this return is unreachable in production.
+    # It is present for test compatibility with mocked execvp.
     return True
 
 
@@ -310,6 +348,7 @@ def start_bdui(
     if environ.get("OPENCODE_CONTAINER_BDUI") != "1":
         return
     if which("bdui") is None:
+        audit_log("bdui_skipped", reason="bdui not on PATH")
         print("warning: OPENCODE_CONTAINER_BDUI=1 but bdui is not on PATH", file=sys.stderr)
         return
     cwd = str(workspace) if workspace.is_dir() else str(Path.home())
@@ -322,13 +361,21 @@ def start_bdui(
     )
     if getattr(result, "returncode", 0) != 0:
         detail = (getattr(result, "stderr", "") or getattr(result, "stdout", "") or "").strip()
+        audit_log("bdui_startup_failed", returncode=result.returncode, detail=detail[:200])
         print(f"warning: bdui start failed (status {result.returncode}): {detail[:200]}",
               file=sys.stderr)
     else:
+        audit_log("bdui_startup_success")
         print("bdui: beads-ui server listening on 0.0.0.0:3000")
 
 
-def bootstrap(args: list[str], execvp=os.execvp, environ: dict[str, str] | None = None) -> None:
+def bootstrap(
+    args: list[str],
+    execvp=os.execvp,
+    environ: dict[str, str] | None = None,
+    secrets_dir: Path = SECRETS_DIR,
+    workspace: Path = WORKSPACE_DIR,
+) -> None:
     environ = os.environ if environ is None else environ
     
     audit_log("bootstrap_start", args=args)
@@ -338,13 +385,13 @@ def bootstrap(args: list[str], execvp=os.execvp, environ: dict[str, str] | None 
     healthcheck_marker.touch(exist_ok=True)
     
     try:
-        load_secrets()
+        load_secrets(secrets_dir, environ)
         link_vendor_commands(environ)
-        beads_auto_init(environ)
-        start_bdui(environ)
+        beads_auto_init(environ, workspace=workspace)
+        start_bdui(environ, workspace=workspace)
         args = standalone_args(args)
         audit_log("bootstrap_complete", args=args)
-        if start_herdr(args, environ, execvp=execvp):
+        if start_herdr(args, environ, execvp=execvp, workspace=workspace):
             return
         execvp("opencode", ["opencode", *args])
     except Exception as e:
