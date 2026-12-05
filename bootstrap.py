@@ -264,6 +264,21 @@ def start_herdr(
             check=True,
         )
         pane_id = json.loads(created.stdout)["result"]["root_pane"]["pane_id"]
+        # Label the pane (default display "1") so the OpenCode pane is easy to
+        # spot. Set OPENCODE_CONTAINER_PANE_LABEL="" to keep herdr's default.
+        # Failures only warn: a missing label must never block the launch.
+        pane_label = environ.get("OPENCODE_CONTAINER_PANE_LABEL", "main session")
+        if pane_label:
+            renamed = run(
+                ["herdr", "pane", "rename", pane_id, pane_label],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if getattr(renamed, "returncode", 0) != 0:
+                detail = (getattr(renamed, "stderr", "") or getattr(renamed, "stdout", "") or "").strip()
+                print(f"warning: herdr pane rename failed (status {renamed.returncode}): {detail[:200]}",
+                      file=sys.stderr)
         start = ["herdr", "agent", "start", "main", "--kind", "opencode", "--pane", pane_id]
         if args:
             start += ["--", *args]
