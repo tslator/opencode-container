@@ -35,7 +35,9 @@ grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app
 grep -Fx -- 'OPENCODE_ENABLE_EXA=1' "$TEST_DIR/args"
 grep -Fx -- 'OPENCODE_EXPERIMENTAL=1' "$TEST_DIR/args"
 grep -Fx -- 'OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1' "$TEST_DIR/args"
-[ "$(grep -c -- '^--env$' "$TEST_DIR/args")" -eq 3 ]
+# herdr display name defaults to the workspace folder name
+grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=workspace' "$TEST_DIR/args"
+[ "$(grep -c -- '^--env$' "$TEST_DIR/args")" -eq 4 ]
 
 # herdr/beads opt-ins plus host-tools dev override
 mkdir -p "$TEST_DIR/home/.opencode-container/bin"
@@ -62,6 +64,42 @@ OPENCODE_CONTAINER_HERDR=1 \
 
 grep -Fx -- 'OPENCODE_CONTAINER_HERDR=1' "$TEST_DIR/args3"
 grep -Fx -- 'OPENCODE_CONTAINER_BEADS=1' "$TEST_DIR/args3" && exit 1
+
+# --name overrides the herdr display name; host env overrides the folder default
+ARGS_FILE="$TEST_DIR/args_name" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --name my-app
+grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=my-app' "$TEST_DIR/args_name"
+ARGS_FILE="$TEST_DIR/args_name_env" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+OPENCODE_CONTAINER_WS_NAME=from-env \
+  "$ROOT_DIR/bin/opencode-container"
+grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=from-env' "$TEST_DIR/args_name_env"
+ARGS_FILE="$TEST_DIR/args_name_cli" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+OPENCODE_CONTAINER_WS_NAME=from-env \
+  "$ROOT_DIR/bin/opencode-container" --name from-cli
+grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=from-cli' "$TEST_DIR/args_name_cli"
+
+# --agent-name sets the herdr agent name; unset keeps the bootstrap default
+ARGS_FILE="$TEST_DIR/args_agent" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --agent-name orch-2
+grep -Fx -- 'OPENCODE_CONTAINER_AGENT_NAME=orch-2' "$TEST_DIR/args_agent"
+grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=workspace' "$TEST_DIR/args_agent"
+grep -F -- 'OPENCODE_CONTAINER_AGENT_NAME' "$TEST_DIR/args" && exit 1
 
 # -h/--help prints wrapper usage without invoking the engine or creating state dirs
 ARGS_FILE="$TEST_DIR/args_help" \

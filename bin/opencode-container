@@ -18,6 +18,10 @@
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
 #   --host-access       Add the engine's host alias so the container can reach host services
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
+#   --name S            Herdr workspace label shown in the spaces pane
+#                       (default: workspace folder name)
+#   --agent-name S      Herdr agent name shown in the agents pane (default:
+#                       "orchestrator")
 #   --config NAME|PATH  Load options from a config file: NAME resolves to
 #                       ~/.opencode-container/profiles/NAME.conf; a value
 #                       containing / is used as a path. Wins over the
@@ -69,6 +73,10 @@ Options:
       --host-access    Add the engine's host alias so the container can reach host services
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
+      --name S         Herdr workspace label shown in the spaces pane
+                       (default: workspace folder name)
+      --agent-name S   Herdr agent name shown in the agents pane and used to
+                       target this session (default: "orchestrator")
       --config NAME|PATH
                        Load options from a config file. NAME resolves to
                        ~/.opencode-container/profiles/NAME.conf; a value
@@ -98,6 +106,10 @@ Configuration:
     OPENCODE_EXPERIMENTAL=1          -e/--experimental
     OPENCODE_CONTAINER_HOST_ACCESS=1 --host-access
     OPENCODE_CONTAINER_TAB_LABEL=S     herdr tab label (default: "main session")
+    OPENCODE_CONTAINER_WS_NAME=S       herdr spaces-pane label
+                                       (default: workspace folder name)
+    OPENCODE_CONTAINER_AGENT_NAME=S    herdr agents-pane name (default:
+                                       "orchestrator")
     MEMORY_LIMIT=8g                  --memory 8g
     CPU_LIMIT=8                      --cpus 8
 
@@ -114,6 +126,10 @@ Environment:
   OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
   OPENCODE_CONTAINER_TAB_LABEL    herdr tab label for the OpenCode tab
                                   (default: "main session"; empty keeps "1")
+  OPENCODE_CONTAINER_WS_NAME      herdr workspace label shown in the spaces
+                                  pane (default: workspace folder name)
+  OPENCODE_CONTAINER_AGENT_NAME   herdr agent name shown in the agents pane
+                                  (default: "orchestrator")
   OPENCODE_ENABLE_EXA        set to 1 to enable --websearch by default
   OPENCODE_EXPERIMENTAL      set to 1 to enable --experimental by default
 
@@ -174,12 +190,14 @@ opt_meta() {
         experimental) echo "EXPERIMENTAL_OPTIN:OPENCODE_EXPERIMENTAL" ;;
         host_access)  echo "HOST_ACCESS_OPTIN:OPENCODE_CONTAINER_HOST_ACCESS" ;;
         tab_label)    echo "TAB_LABEL:OPENCODE_CONTAINER_TAB_LABEL" ;;
+        ws_name)      echo "WS_NAME:OPENCODE_CONTAINER_WS_NAME" ;;
+        agent_name)   echo "AGENT_NAME:OPENCODE_CONTAINER_AGENT_NAME" ;;
         memory)       echo "MEMORY_LIMIT:MEMORY_LIMIT" ;;
         cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label memory cpus"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -193,6 +211,8 @@ opt_for_key() {
         OPENCODE_EXPERIMENTAL)          echo experimental ;;
         OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
         OPENCODE_CONTAINER_TAB_LABEL)   echo tab_label ;;
+        OPENCODE_CONTAINER_WS_NAME)     echo ws_name ;;
+        OPENCODE_CONTAINER_AGENT_NAME)  echo agent_name ;;
         MEMORY_LIMIT)                   echo memory ;;
         CPU_LIMIT)                      echo cpus ;;
         *) echo "warning: $1: unknown key: $2" >&2 ;;
@@ -248,7 +268,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-TAB_LABEL=""; MEMORY_LIMIT=""; CPU_LIMIT=""
+TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -298,6 +318,16 @@ while [[ $# -gt 0 ]]; do
         --tab-label)
             [ "$#" -ge 2 ] || { echo "error: --tab-label requires a value" >&2; exit 2; }
             opt_set tab_label TAB_LABEL "$2" cli 4
+            shift 2
+            ;;
+        --name)
+            [ "$#" -ge 2 ] || { echo "error: --name requires a value" >&2; exit 2; }
+            opt_set ws_name WS_NAME "$2" cli 4
+            shift 2
+            ;;
+        --agent-name)
+            [ "$#" -ge 2 ] || { echo "error: --agent-name requires a value" >&2; exit 2; }
+            opt_set agent_name AGENT_NAME "$2" cli 4
             shift 2
             ;;
         --bdui)
@@ -389,6 +419,8 @@ setup_state_dirs() {
 #OPENCODE_EXPERIMENTAL=1
 #OPENCODE_CONTAINER_HOST_ACCESS=1
 #OPENCODE_CONTAINER_TAB_LABEL=main session
+#OPENCODE_CONTAINER_WS_NAME=my-project
+#OPENCODE_CONTAINER_AGENT_NAME=orchestrator
 #MEMORY_LIMIT=8g
 #CPU_LIMIT=8
 EOF
@@ -563,6 +595,12 @@ if [ ! -d "$WORKSPACE" ]; then
 fi
 WORKSPACE="$(readlink -f "$WORKSPACE")"
 
+# Herdr spaces-pane label: --name / env wins, else the workspace folder name.
+# The container only ever sees /workspace, so the host name must be forwarded
+# via the environment (bootstrap consumes it). The agents-pane name is separate
+# (see --agent-name); it stays a stable handle for targeting this session.
+WS_NAME="${WS_NAME:-$(basename "$WORKSPACE")}"
+
 # Per-project state. OpenCode keeps sessions in XDG_DATA_HOME
 # (/app/.local/share) and TUI tab/prompt state in XDG_STATE_HOME
 # (/app/.local/state), and both key projects by cwd; since every host directory
@@ -640,6 +678,10 @@ ENV_ARGS+=("${PROXY_ENV_ARGS[@]}")
 [ "$BEADS_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_BEADS=1")
 # herdr tab label (bootstrap default: "main session"); empty keeps herdr default
 [ -n "$TAB_LABEL" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_TAB_LABEL=$TAB_LABEL")
+# herdr spaces label (bootstrap default: "workspace")
+[ -n "$WS_NAME" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_WS_NAME=$WS_NAME")
+# herdr agent name (bootstrap default: "orchestrator")
+[ -n "$AGENT_NAME" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_AGENT_NAME=$AGENT_NAME")
 
 # bdui (beads-ui web server) runs inside the container (bootstrap starts it);
 # publish a per-workspace host port. Hash collisions between concurrent

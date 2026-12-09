@@ -91,7 +91,7 @@ def test_standalone_reaches_herdr_pane_args(
     )
     assert events == [
         "herdr tab rename w1:t1 main session",
-        "herdr agent start main --kind opencode --pane w1:p1 -- --standalone --model test",
+        "herdr agent start orchestrator --kind opencode --pane w1:p1 -- --standalone --model test",
     ]
 
 

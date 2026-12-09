@@ -36,6 +36,13 @@ HERDR_RESPONSE_PANE_ID = "pane_id"
 HERDR_RESPONSE_TAB = "tab"
 HERDR_RESPONSE_TAB_ID = "tab_id"
 HERDR_STATUS_RUNNING = "status: running"
+# Display names for the herdr panes. The spaces pane is labelled with the host
+# project folder name (OPENCODE_CONTAINER_WS_NAME, set by the launcher or
+# --name). The agents pane shows the agent's handle, which other agents and
+# skills target, so it stays a stable role name instead of the folder name
+# (OPENCODE_CONTAINER_AGENT_NAME overrides).
+HERDR_DEFAULT_WS_LABEL = "workspace"
+HERDR_DEFAULT_AGENT_NAME = "orchestrator"
 
 
 def audit_log(event: str, **kwargs: object) -> None:
@@ -285,7 +292,16 @@ def start_herdr(
                 raise RuntimeError(f"herdr server did not become ready (see {server_log})")
             sleep(0.2)
         created = run(
-            ["herdr", "workspace", "create", "--cwd", cwd, "--label", "workspace", "--no-focus"],
+            [
+                "herdr",
+                "workspace",
+                "create",
+                "--cwd",
+                cwd,
+                "--label",
+                environ.get("OPENCODE_CONTAINER_WS_NAME") or HERDR_DEFAULT_WS_LABEL,
+                "--no-focus",
+            ],
             capture_output=True,
             text=True,
             check=True,
@@ -310,7 +326,8 @@ def start_herdr(
                 audit_log("herdr_tab_rename_failed", returncode=renamed.returncode, detail=detail[:200])
                 print(f"warning: herdr tab rename failed (status {renamed.returncode}): {detail[:200]}",
                       file=sys.stderr)
-        start = ["herdr", "agent", "start", "main", "--kind", "opencode", "--pane", pane_id]
+        agent_name = environ.get("OPENCODE_CONTAINER_AGENT_NAME") or HERDR_DEFAULT_AGENT_NAME
+        start = ["herdr", "agent", "start", agent_name, "--kind", "opencode", "--pane", pane_id]
         if args:
             start += ["--", *args]
         run(start, check=True)

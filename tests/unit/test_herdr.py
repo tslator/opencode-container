@@ -68,7 +68,7 @@ def test_herdr_start_sequence_and_attach(
         "status",
         "workspace",
         "rename:herdr tab rename w1:t1 main session",
-        "start:herdr agent start main --kind opencode --pane w1:p1 -- --model test",
+        "start:herdr agent start orchestrator --kind opencode --pane w1:p1 -- --model test",
         "exec:herdr",
     ]
     assert environ["XDG_CONFIG_HOME"] == str(tmp_path / "herdr-config")
@@ -120,6 +120,74 @@ def test_herdr_tab_label_options(
     assert collect("empty", {"OPENCODE_CONTAINER_TAB_LABEL": ""}) == []
 
 
+def test_herdr_ws_name_labels_workspace_only(
+    tmp_path: Path,
+    fake_result_factory: Callable[..., Any],
+    terminal_size: os.terminal_size,
+    herdr_workspace_response: str,
+) -> None:
+    """OPENCODE_CONTAINER_WS_NAME labels the spaces pane only; the agent name
+    stays "orchestrator" unless OPENCODE_CONTAINER_AGENT_NAME overrides it."""
+
+    def collect(name: str, environ_extra: dict[str, str]) -> list[str]:
+        events: list[str] = []
+        created = fake_result_factory(stdout=herdr_workspace_response)
+
+        def run(cmd, **kwargs):
+            if cmd[:2] == ["herdr", "status"]:
+                return fake_result_factory(stdout="status: running\n")
+            if cmd[:2] == ["herdr", "workspace"]:
+                events.append(" ".join(cmd))
+                return created
+            if cmd[:2] == ["herdr", "agent"]:
+                events.append(" ".join(cmd))
+                return fake_result_factory()
+            return fake_result_factory()
+
+        case_dir = tmp_path / name
+        case_dir.mkdir()
+        environ = {
+            "OPENCODE_CONTAINER_HERDR": "1",
+            "TMPDIR": str(case_dir),
+            **environ_extra,
+        }
+        bootstrap.start_herdr(
+            [],
+            environ,
+            run=run,
+            popen=lambda cmd, **kwargs: None,
+            sleep=lambda _seconds: None,
+            which=lambda name: "/usr/local/bin/herdr",
+            execvp=lambda program, command: None,
+            workspace=Path("/workspace"),
+            get_terminal_size=lambda: terminal_size,
+        )
+        return events
+
+    default_events = collect("default", {})
+    assert "--label workspace --no-focus" in default_events[0]
+    assert default_events[1].startswith("herdr agent start orchestrator ")
+
+    named_events = collect("named", {"OPENCODE_CONTAINER_WS_NAME": "my-project"})
+    assert "--label my-project --no-focus" in named_events[0]
+    assert named_events[1].startswith("herdr agent start orchestrator ")
+
+    empty_events = collect("empty", {"OPENCODE_CONTAINER_WS_NAME": ""})
+    assert "--label workspace --no-focus" in empty_events[0]
+    assert empty_events[1].startswith("herdr agent start orchestrator ")
+
+    agent_events = collect("agent", {"OPENCODE_CONTAINER_AGENT_NAME": "orch-2"})
+    assert "--label workspace --no-focus" in agent_events[0]
+    assert agent_events[1].startswith("herdr agent start orch-2 ")
+
+    named_agent_events = collect(
+        "named-agent",
+        {"OPENCODE_CONTAINER_WS_NAME": "my-project", "OPENCODE_CONTAINER_AGENT_NAME": "orch-2"},
+    )
+    assert "--label my-project --no-focus" in named_agent_events[0]
+    assert named_agent_events[1].startswith("herdr agent start orch-2 ")
+
+
 def test_herdr_tab_rename_failure_does_not_block(
     tmp_path: Path,
     fake_result_factory: Callable[..., Any],
@@ -150,7 +218,7 @@ def test_herdr_tab_rename_failure_does_not_block(
         get_terminal_size=lambda: terminal_size,
     )
     assert started
-    assert events == ["herdr agent start main --kind opencode --pane w1:p1", "exec:herdr"]
+    assert events == ["herdr agent start orchestrator --kind opencode --pane w1:p1", "exec:herdr"]
 
 
 def test_herdr_config_survives_ephemeral_state(
