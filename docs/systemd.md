@@ -393,10 +393,12 @@ Option 1: EnvironmentFile
 
 ```ini
 [Service]
-EnvironmentFile=%h/.opencode-container/secrets
+EnvironmentFile=%h/.opencode-container-secrets.env
 ```
 
-Create `~/.opencode-container/secrets`:
+Create `~/.opencode-container-secrets.env` (a separate `KEY=value` file for
+systemd; the launcher's own per-key store lives in
+`~/.opencode-container-secrets/`):
 ```bash
 ANTHROPIC_API_KEY=sk-ant-...
 OPENAI_API_KEY=sk-...
@@ -404,7 +406,7 @@ OPENAI_API_KEY=sk-...
 
 **Security:** Set restrictive permissions:
 ```bash
-chmod 600 ~/.opencode-container/secrets
+chmod 600 ~/.opencode-container-secrets.env
 ```
 
 Option 2: Credential Storage (Recommended)

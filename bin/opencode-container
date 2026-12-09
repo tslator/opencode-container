@@ -39,7 +39,8 @@
 # Subcommands:
 #   init                Create ~/.opencode-container/ (if missing) and seed it
 #                       with defaults: state dirs, repo config files (existing
-#                       files are never overwritten), and the bdui host wrapper.
+#                       files are never overwritten), the secrets store
+#                       (~/.opencode-container-secrets/), and the bdui host wrapper.
 #   skills <installer args...>
 #                       Manage the baked my-skills library via the in-image
 #                       installer (list|status|enable|disable|gate|...).
@@ -137,6 +138,7 @@ Subcommands:
   init
       Create ~/.opencode-container/ and seed defaults (state dirs, repo
       config files without overwriting existing ones, bdui host wrapper).
+      Also creates the key store ~/.opencode-container-secrets/ (700).
       Safe to re-run; normal launches also self-create the state dirs.
   skills <installer args...>
       Manage the baked my-skills library with the in-image installer
@@ -156,6 +158,12 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/common.sh"
 
 ocd_dir="$HOME/.opencode-container"
+# Secrets and the dev-override bin dir live OUTSIDE ocd_dir on purpose: the
+# launcher mounts only narrow rw paths from ocd_dir (never the whole tree), so
+# no session can reach the key store or a PATH-preceded binary through an
+# agent-writable alternate mount (see docs/plan-security-hardening.md G1/G2).
+secrets_dir="$HOME/.opencode-container-secrets"
+dev_dir="$HOME/.opencode-container-dev"
 
 ENV_ARGS=()
 MOUNT_ARGS=()
@@ -400,11 +408,16 @@ setup_state_dirs() {
     if [ -d "$HOME/.opencode-docker" ] && [ ! -d "$ocd_dir" ]; then
         mv "$HOME/.opencode-docker" "$ocd_dir"
     fi
-    # .config must exist before the engine mounts config at /app/.config/opencode;
-    # otherwise the engine creates it as container-root (uid 100000) and herdr
-    # cannot create /app/.config/herdr later.
-    mkdir -p "$ocd_dir/.config" "$ocd_dir/config" "$ocd_dir/secrets" "$ocd_dir/profiles"
-    chmod 700 "$ocd_dir" "$ocd_dir/config" "$ocd_dir/secrets"
+    # .config must exist before the engine mounts it (and config inside it) at
+    # /app/.config; otherwise the engine creates it as container-root
+    # (uid 100000) and herdr cannot create /app/.config/herdr later. .opencode
+    # and .dolt are mounted the same way (installer skills, bd/dolt config).
+    mkdir -p "$ocd_dir/.config" "$ocd_dir/config" "$ocd_dir/profiles" \
+             "$ocd_dir/.opencode" "$ocd_dir/.dolt"
+    chmod 700 "$ocd_dir" "$ocd_dir/config"
+    # Key store lives outside ocd_dir so it is invisible to session mounts.
+    mkdir -p "$secrets_dir"
+    chmod 700 "$secrets_dir"
 
     # Seed a commented launcher.conf example (never overwrite user edits).
     if [ ! -f "$ocd_dir/launcher.conf" ]; then
@@ -451,7 +464,7 @@ if [ "${1:-}" = "init" ]; then
     else
         setup_state_dirs 0
         echo "initialized $ocd_dir (config seeded from $repo_dir/config)"
-        echo "next: add provider keys to $ocd_dir/secrets/ (e.g. anthropic_api_key)"
+        echo "next: add provider keys to $secrets_dir (e.g. anthropic_api_key)"
     fi
     exit 0
 fi
@@ -561,7 +574,12 @@ if [ "${1:-}" = "skills" ]; then
         echo "Error: workspace path is not an existing directory: $SKILL_WS" >&2
         exit 1
     fi
-    SKILL_MOUNTS=(-v "$ocd_dir:/app:rw,Z" -v "$ocd_dir/config:/app/.config/opencode:rw,Z")
+    # Narrow mounts (same model as the main run site): the installer only ever
+    # writes the global config dir (skills/agents/config file) and the optional
+    # project dir. No secrets, no whole-tree /app mount (G6).
+    SKILL_MOUNTS=(-v "$ocd_dir/.config:/app/.config:rw,Z"
+                  -v "$ocd_dir/config:/app/.config/opencode:rw,Z"
+                  -v "$ocd_dir/.opencode:/app/.opencode:rw,Z")
     SKILL_WORKDIR=/app
     if [ -n "$SKILL_WS" ]; then
         SKILL_MOUNTS+=(-v "$SKILL_WS:/workspace:rw,Z")
@@ -608,8 +626,8 @@ WS_NAME="${WS_NAME:-$(basename "$WORKSPACE")}"
 # another workspace's session tab on startup. Mount one set per workspace path.
 # Plan-mode files default to $HOME/.claude/plans (opencode >=2.2 plansDirectory
 # default; configurable but relative to project root, so mounting the default
-# is the only way to keep plans out of the repo). Mount only that subdir so
-# the rest of ~/.claude and ~/.opencode stay shared.
+# is the only way to keep plans out of the repo). Only the plans subdir is
+# mounted; the rest of ~/.claude is an ephemeral tmpfs.
 ws_hash="$(printf '%s' "$WORKSPACE" | sha1sum 2>/dev/null | cut -c1-12)"
 [ -n "$ws_hash" ] || ws_hash="$(printf '%s' "$WORKSPACE" | cksum | tr -d ' ')"
 ws_slug="$(basename "$WORKSPACE" | tr -c 'a-zA-Z0-9._\n-' '-')-$ws_hash"
@@ -695,10 +713,11 @@ if [ "$BDUI_OPTIN" = 1 ]; then
     echo "bdui: http://127.0.0.1:${BDUI_PORT}/ (workspace: $WORKSPACE)" >&2
 fi
 
-# Dev override: binaries in ~/.opencode-container/bin take precedence over the
-# image-baked tools (bd, herdr) without rebuilding the image.
-if [ -d "$ocd_dir/bin" ]; then
-    MOUNT_ARGS+=(-v "$ocd_dir/bin:/opt/host-tools:ro,Z")
+# Dev override: binaries in ~/.opencode-container-dev/bin take precedence over
+# the image-baked tools (bd, herdr) without rebuilding the image. The dir lives
+# outside ocd_dir so no mounted path can make it agent-writable (G2).
+if [ -d "$dev_dir/bin" ]; then
+    MOUNT_ARGS+=(-v "$dev_dir/bin:/opt/host-tools:ro,Z")
     ENV_ARGS+=(--env "PATH=/opt/host-tools:/usr/local/bin:/usr/bin")
 fi
 
@@ -712,6 +731,14 @@ if [ "$HOST_ACCESS" = 1 ]; then
     echo "warning: host access is enabled; OpenCode can reach host services through the container gateway" >&2
 fi
 
+# Narrow mounts (docs/plan-security-hardening.md T4): only these host paths
+# are visible in the container, each at its exact target — never the whole
+# ocd_dir. Everything else under ~/.opencode-container (launcher.conf,
+# profiles/, bdui state, other workspaces' projects/ dirs, the old bin/
+# dev-override) is invisible; secrets live outside ocd_dir entirely.
+# HOME dotdirs that would otherwise lose writability on the read-only rootfs
+# get tmpfs (rebuildable caches) or explicit host mounts (persistent config).
+# Order matters: parent tmpfs/mounts before mounts nested inside them.
 # ponytail: --memory/--cpus need cgroup v2 + systemd user session, else rootless podman warns and ignores them
 engine_status=0
 "$ENGINE" run --rm $RUN_FLAGS \
@@ -729,12 +756,20 @@ engine_status=0
     "${HOST_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
     "${MOUNT_ARGS[@]}" \
-    -v "$HOME/.opencode-container:/app:rw,Z" \
-    -v "$HOME/.opencode-container/config:/app/.config/opencode:rw,Z" \
-    -v "$HOME/.opencode-container/secrets:/run/secrets:ro,Z" \
+    --tmpfs /app/.cache:exec,size=2g,mode=1777 \
+    --tmpfs /app/.npm:exec,size=1g,mode=1777 \
+    --tmpfs /app/.bun:exec,size=512m,mode=1777 \
+    --tmpfs /app/.java:size=64m,mode=1777 \
+    --tmpfs /app/.beads:size=64m,mode=1777 \
+    --tmpfs /app/.claude:size=64m,mode=1777 \
+    -v "$ocd_dir/.config:/app/.config:rw,Z" \
+    -v "$ocd_dir/config:/app/.config/opencode:rw,Z" \
+    -v "$ocd_dir/.opencode:/app/.opencode:rw,Z" \
+    -v "$ocd_dir/.dolt:/app/.dolt:rw,Z" \
     -v "$ws_root/share:/app/.local/share:rw,Z" \
     -v "$ws_root/state:/app/.local/state:rw,Z" \
     -v "$ws_root/plans:/app/.claude/plans:rw,Z" \
+    -v "$secrets_dir:/run/secrets:ro,Z" \
     -v "$WORKSPACE:/workspace:rw,Z" \
     opencode-container:latest "$@" || engine_status=$?
 # Stop the first-launch bdui watcher once the session ends (no orphan pollers).

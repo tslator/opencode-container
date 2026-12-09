@@ -20,10 +20,20 @@ OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
 OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
   "$ROOT_DIR/bin/opencode-container" -w -e
 
-grep -F "$TEST_DIR/home/.opencode-container:/app:rw,Z" "$TEST_DIR/args"
+# Narrow mounts (T4): the whole state dir must never be mounted at /app;
+# only allow-listed subpaths may appear as mount sources.
+grep -F "$TEST_DIR/home/.opencode-container:/app:rw,Z" "$TEST_DIR/args" && exit 1
 grep -F "$TEST_DIR/home/.opencode-container/config:/app/.config/opencode:rw,Z" "$TEST_DIR/args"
-grep -F "$TEST_DIR/home/.opencode-container/secrets:/run/secrets:ro,Z" "$TEST_DIR/args"
+grep -F "$TEST_DIR/home/.opencode-container-secrets:/run/secrets:ro,Z" "$TEST_DIR/args"
 grep -F "$TEST_DIR/workspace:/workspace:rw,Z" "$TEST_DIR/args"
+# HOME dotdirs that lose the parent mount get tmpfs so caches stay writable
+grep -F -- '/app/.cache:exec,size=2g,mode=1777' "$TEST_DIR/args"
+grep -F -- '/app/.npm:exec,size=1g,mode=1777' "$TEST_DIR/args"
+grep -F -- '/app/.claude:size=64m,mode=1777' "$TEST_DIR/args"
+# persistent HOME dotdirs are explicit host mounts
+grep -F "$TEST_DIR/home/.opencode-container/.config:/app/.config:rw,Z" "$TEST_DIR/args"
+grep -F "$TEST_DIR/home/.opencode-container/.opencode:/app/.opencode:rw,Z" "$TEST_DIR/args"
+grep -F "$TEST_DIR/home/.opencode-container/.dolt:/app/.dolt:rw,Z" "$TEST_DIR/args"
 # per-project data and state dirs mounted over /app/.local/{share,state}
 # (sessions and TUI tabs isolated per workspace)
 grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/share:/app/.local/share:rw,Z$' "$TEST_DIR/args"
@@ -32,6 +42,43 @@ grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app
 [ -d "$TEST_DIR/home/.opencode-container/projects" ]
 [ -n "$(find "$TEST_DIR/home/.opencode-container/projects" -type d -name state -print -quit)" ]
 
+# assert_mount_sources FILE — every -v mount source inside ocd_dir must be an
+# allow-listed subpath (config, .config, .opencode, .dolt, projects/<ws>/...).
+# Catches regressions re-exposing secrets, launcher state, or other projects
+# (G1/G2/G3).
+assert_mount_sources() {
+    python3 - "$1" "$TEST_DIR/home/.opencode-container" <<'PY'
+import pathlib, sys
+args = pathlib.Path(sys.argv[1]).read_text().splitlines()
+ocd = pathlib.Path(sys.argv[2]).resolve()
+allow = {"config", ".config", ".opencode", ".dolt", "projects"}
+bad = []
+for i, a in enumerate(args):
+    if a == "-v" and i + 1 < len(args):
+        src = pathlib.Path(args[i + 1].split(":")[0]).resolve()
+        if src == ocd or ocd in src.parents:
+            rel = src.relative_to(ocd).parts
+            if not rel or rel[0] not in allow or (rel[0] == "projects" and len(rel) < 2):
+                bad.append(str(src))
+if bad:
+    sys.exit("mount sources expose launcher state: " + ", ".join(bad))
+PY
+}
+assert_mount_sources "$TEST_DIR/args"
+
+# other workspaces' projects/<ws> dirs are never mounted (G3)
+first_slug="$(find "$TEST_DIR/home/.opencode-container/projects" -mindepth 1 -maxdepth 1 -printf '%f\n' | head -1)"
+mkdir -p "$TEST_DIR/ws_other"
+ARGS_FILE="$TEST_DIR/args_otherws" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/ws_other" \
+  "$ROOT_DIR/bin/opencode-container"
+grep -F "$first_slug" "$TEST_DIR/args_otherws" && exit 1
+grep -F "$TEST_DIR/home/.opencode-container/projects:" "$TEST_DIR/args_otherws" && exit 1
+assert_mount_sources "$TEST_DIR/args_otherws"
+
 grep -Fx -- 'OPENCODE_ENABLE_EXA=1' "$TEST_DIR/args"
 grep -Fx -- 'OPENCODE_EXPERIMENTAL=1' "$TEST_DIR/args"
 grep -Fx -- 'OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1' "$TEST_DIR/args"
@@ -39,8 +86,9 @@ grep -Fx -- 'OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1' "$TEST_DIR/args"
 grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=workspace' "$TEST_DIR/args"
 [ "$(grep -c -- '^--env$' "$TEST_DIR/args")" -eq 4 ]
 
-# herdr/beads opt-ins plus host-tools dev override
-mkdir -p "$TEST_DIR/home/.opencode-container/bin"
+# herdr/beads opt-ins plus host-tools dev override (lives outside ocd_dir, G2;
+# a legacy ~/.opencode-container/bin must be ignored)
+mkdir -p "$TEST_DIR/home/.opencode-container-dev/bin" "$TEST_DIR/home/.opencode-container/bin"
 ARGS_FILE="$TEST_DIR/args2" \
 HOME="$TEST_DIR/home" \
 PATH="$TEST_DIR/bin:$PATH" \
@@ -50,8 +98,10 @@ OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
 
 grep -Fx -- 'OPENCODE_CONTAINER_HERDR=1' "$TEST_DIR/args2"
 grep -Fx -- 'OPENCODE_CONTAINER_BEADS=1' "$TEST_DIR/args2"
-grep -F "$TEST_DIR/home/.opencode-container/bin:/opt/host-tools:ro,Z" "$TEST_DIR/args2"
+grep -F "$TEST_DIR/home/.opencode-container-dev/bin:/opt/host-tools:ro,Z" "$TEST_DIR/args2"
+grep -F "$TEST_DIR/home/.opencode-container/bin:" "$TEST_DIR/args2" && exit 1
 grep -Fx -- 'PATH=/opt/host-tools:/usr/local/bin:/usr/bin' "$TEST_DIR/args2"
+assert_mount_sources "$TEST_DIR/args2"
 
 # host environment opt-in works without flags
 ARGS_FILE="$TEST_DIR/args3" \
@@ -132,6 +182,10 @@ grep -Fx -- '--config' "$TEST_DIR/args_skills_g" >/dev/null
 grep -Fx -- '/app/.config/opencode/opencode.json' "$TEST_DIR/args_skills_g" >/dev/null
 grep -Fx -- '/opt/my-skills/scripts/install_skills.py' "$TEST_DIR/args_skills_g"
 grep -F -- '/home/.opencode-container/config:/app/.config/opencode:rw,Z' "$TEST_DIR/args_skills_g"
+grep -F -- '/home/.opencode-container/.config:/app/.config:rw,Z' "$TEST_DIR/args_skills_g"
+grep -F -- '/home/.opencode-container:/app:rw,Z' "$TEST_DIR/args_skills_g" && exit 1
+grep -F -- 'secrets' "$TEST_DIR/args_skills_g" && exit 1
+assert_mount_sources "$TEST_DIR/args_skills_g"
 grep -F -- '/workspace:rw,Z' "$TEST_DIR/args_skills_g" && exit 1
 grep -Fx -- '--workdir' "$TEST_DIR/args_skills_g" >/dev/null
 grep -Fx -- '/app' "$TEST_DIR/args_skills_g" >/dev/null
@@ -330,9 +384,12 @@ grep -F "initialized" "$TEST_DIR/init_out"
 [ ! -e "$TEST_DIR/args_init" ]
 [ -d "$TEST_DIR/home3/.opencode-container/.config" ]
 [ -d "$TEST_DIR/home3/.opencode-container/config" ]
-[ -d "$TEST_DIR/home3/.opencode-container/secrets" ]
+[ -d "$TEST_DIR/home3/.opencode-container/.opencode" ]
+[ -d "$TEST_DIR/home3/.opencode-container/.dolt" ]
+[ -d "$TEST_DIR/home3/.opencode-container-secrets" ]
+[ ! -e "$TEST_DIR/home3/.opencode-container/secrets" ]
 [ "$(stat -c '%a' "$TEST_DIR/home3/.opencode-container")" = 700 ]
-[ "$(stat -c '%a' "$TEST_DIR/home3/.opencode-container/secrets")" = 700 ]
+[ "$(stat -c '%a' "$TEST_DIR/home3/.opencode-container-secrets")" = 700 ]
 cmp -s "$ROOT_DIR/systemd/bdui-serve.sh" "$TEST_DIR/home3/.opencode-container/bdui-serve.sh"
 
 # seed repo config defaults
