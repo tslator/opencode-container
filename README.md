@@ -66,6 +66,7 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `--cpus` | `4` | Container CPU count |
 | `--pids-limit` | `512` | Container process count limit (bounds fork bombs) |
 | `--network` | engine default | Engine network mode passthrough: `none` (no egress at all), `host` (host network, isolation off), `bridge`, or a custom network name |
+| `--secret` | whole store | Stage only the named secret file into the session (repeatable; see [Credential Minimization](#credential-minimization)) |
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
 | `--tab-label S` | `main session` | Herdr tab label for the OpenCode tab (empty keeps herdr's default `1`; see `--herdr`) |
 | `--name S` | workspace folder name | Herdr workspace label (spaces pane); see `--herdr` |
@@ -116,6 +117,7 @@ Recognized keys (identical to the environment variable names):
 | `CPU_LIMIT=8` | `--cpus 8` |
 | `PIDS_LIMIT=512` | `--pids-limit 512` |
 | `NETWORK_MODE=none` | `--network none` |
+| `SECRETS_ONLY=a,b` | `--secret a --secret b` |
 
 Example `~/.opencode-container/launcher.conf`:
 
@@ -286,18 +288,19 @@ for container use while leaving their normal permissions unchanged.
 
 ### Credential Minimization
 
-**Threat framing.** The launcher bind-mounts the *entire*
+**Threat framing.** By default the launcher bind-mounts the *entire*
 `~/.opencode-container-secrets/` directory read-only at `/run/secrets` on
 every launch, and the bootstrap loads **every** supported secret file in
 that directory into the session environment
 (`bootstrap.py` `load_secrets()` iterates the directory and exports each
 whitelisted filename — the whitelist is `SUPPORTED_SECRET_NAMES` — as an
-environment variable). There is no per-session selection: every session
+environment variable). Without per-session selection, every session
 gets every key you have stored. A compromised session — or a malicious MCP
 server or skill running inside one — can therefore exfiltrate **all**
 providers' keys, not just the one that session needed. (The store lives
 outside `~/.opencode-container/` so no session can reach it through any
-other mounted path; `/run/secrets` is the single, read-only door.)
+other mounted path; `/run/secrets` is the single, read-only door — and
+`--secret` narrows what is behind it per launch, see below.)
 
 What you can do today, with the mechanisms that actually exist:
 
@@ -312,31 +315,35 @@ What you can do today, with the mechanisms that actually exist:
    every container regardless of whether the bootstrap whitelists its name —
    unsupported filenames are not exported as env vars, yet they remain
    readable inside the session.
-3. **Per-session minimization today requires manual staging.** The secrets
-   path has no flag, config key, or env override: the launcher derives it
-   directly from `$HOME` (`$HOME/.opencode-container-secrets`). The only
-   honest workaround is to run with a different `HOME`, which relocates the
-   *whole* state layout — config, sessions, projects, and secrets — so it
-   must be seeded first:
+3. **Stage only the keys a session needs: `--secret`.** The repeatable
+   `--secret NAME` flag (config key `SECRETS_ONLY`, comma-separated) copies
+   just the named files from the store into a private `700` temp directory
+   that is mounted at `/run/secrets` and removed when the session exits. A
+   compromised session then sees only the keys you named:
 
    ```bash
-   HOME=/tmp/oc-min bin/opencode-container init   # creates /tmp/oc-min/.opencode-container
-   # copy the config you need into /tmp/oc-min/.opencode-container/config/, then
-   # place ONLY the secret files this session needs in
-   # /tmp/oc-min/.opencode-container-secrets/
-   HOME=/tmp/oc-min bin/opencode-container
+   # this session gets the Anthropic key and nothing else
+   bin/opencode-container --secret anthropic_api_key
    ```
 
-   This works but is heavy-handed: it is a separate profile, not a filtered
-   view of your normal one.
+   Names must be plain filenames (no paths); a name missing from the store
+   warns and is skipped, and if nothing is staged the session runs with no
+   secrets at all. The default (no `--secret`) keeps mounting the whole
+   store, so minimization is opt-in per launch.
+4. **Full profile separation with a separate `HOME`.** For a completely
+   isolated profile (config, sessions, and secrets), run with a different
+   `HOME`, which relocates the whole state layout and must be seeded first:
 
-**Planned.** An optional launcher flag that stages only the needed secret
-files into a temporary directory mounted at `/run/secrets` is **planned and
-tracked separately** (bead `-e9b`; deferred to a host run with a container
-engine available for integration tests). The mount-narrowing work it had to
-coordinate with has landed: the staging target matches the current store,
-`~/.opencode-container-secrets/`. Until that flag lands, the launcher
-cannot do per-session staging on its own.
+    ```bash
+    HOME=/tmp/oc-min bin/opencode-container init   # creates /tmp/oc-min/.opencode-container
+    # copy the config you need into /tmp/oc-min/.opencode-container/config/, then
+    # place ONLY the secret files this session needs in
+    # /tmp/oc-min/.opencode-container-secrets/
+    HOME=/tmp/oc-min bin/opencode-container
+    ```
+
+    Use this when `--secret` is not enough — e.g. you also want separate
+    session history and config, not just a filtered key view.
 
 ## Data Persistence & Configuration
 

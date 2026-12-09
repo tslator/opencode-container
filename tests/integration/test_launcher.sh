@@ -117,6 +117,57 @@ OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
 grep -Fx -- '--network=my-egress-net' "$TEST_DIR/args_net_cus"
 [ ! -s "$TEST_DIR/net_err_cus" ]
 
+# per-session secret staging (T8, bead -e9b): --secret copies only the named
+# files into a private 700 temp dir mounted at /run/secrets (removed on exit).
+# The stub engine snapshots the mount source so it can be inspected after.
+mkdir -p "$TEST_DIR/bin_stage"
+cat > "$TEST_DIR/bin_stage/podman" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$ARGS_FILE"
+prev=""
+for a in "$@"; do
+    if [ "$prev" = "-v" ] && [ "${a%:/run/secrets:ro,Z}" != "$a" ]; then
+        rm -rf "$STAGE_SNAP"
+        cp -r "${a%:/run/secrets:ro,Z}" "$STAGE_SNAP" 2>/dev/null || true
+    fi
+    prev="$a"
+done
+EOF
+chmod +x "$TEST_DIR/bin_stage/podman"
+mkdir -p "$TEST_DIR/home8/.opencode-container-secrets"
+printf 'a' > "$TEST_DIR/home8/.opencode-container-secrets/anthropic_api_key"
+printf 'g' > "$TEST_DIR/home8/.opencode-container-secrets/github_token"
+chmod 600 "$TEST_DIR/home8/.opencode-container-secrets/"*
+run_stage() {
+    ARGS_FILE="$TEST_DIR/args_stage" \
+    HOME="$TEST_DIR/home8" \
+    PATH="$TEST_DIR/bin_stage:$TEST_DIR/bin:$PATH" \
+    OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+    OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+    STAGE_SNAP="$TEST_DIR/stage_snap" \
+      "$ROOT_DIR/bin/opencode-container" "$@"
+}
+# default: whole store mounted
+run_stage
+grep -F -- "$TEST_DIR/home8/.opencode-container-secrets:/run/secrets:ro,Z" "$TEST_DIR/args_stage"
+# subset: only the named file staged, from a temp dir instead of the store
+run_stage --secret anthropic_api_key
+grep -F -- "$TEST_DIR/home8/.opencode-container-secrets:/run/secrets:ro,Z" "$TEST_DIR/args_stage" && exit 1
+[ -f "$TEST_DIR/stage_snap/anthropic_api_key" ]
+[ ! -e "$TEST_DIR/stage_snap/github_token" ]
+[ "$(stat -c '%a' "$TEST_DIR/stage_snap/anthropic_api_key")" = 600 ]
+[ "$(stat -c '%a' "$TEST_DIR/stage_snap")" = 700 ]
+# the temp staging dir is cleaned up when the launcher exits
+stage_dir="$(sed -n 's|^\(.*\):/run/secrets:ro,Z$|\1|p' "$TEST_DIR/args_stage" | head -1)"
+case "$stage_dir" in *opencode-container-secrets.*) ;; *) exit 1 ;; esac
+[ ! -e "$stage_dir" ]
+# unknown name warns; path-ish names are rejected outright
+run_stage --secret nope 2>"$TEST_DIR/stage_err"
+grep -F "not found in" "$TEST_DIR/stage_err"
+grep -F "nothing staged" "$TEST_DIR/stage_err"
+run_stage --secret '../etc/passwd' 2>"$TEST_DIR/stage_err"
+grep -F "invalid name" "$TEST_DIR/stage_err"
+
 # workspace slug uniqueness (T11 audit, bead -598): two workspaces sharing a
 # basename must land in distinct projects/<slug> dirs; when sha1sum yields
 # nothing, the cksum fallback keeps the suffix deterministic.

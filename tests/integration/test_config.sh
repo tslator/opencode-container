@@ -61,6 +61,13 @@ grep -Fx -- '--network=internal-net' "$TEST_DIR/a_net"
 run_launcher "$TEST_DIR/a_net_cli" "$TEST_DIR/ws" -- --network none
 grep -Fx -- '--network=none' "$TEST_DIR/a_net_cli"
 
+# --- SECRETS_ONLY tier (--secret) -------------------------------------------------
+printf 'MEMORY_LIMIT=2g\nSECRETS_ONLY=anthropic_api_key,github_token\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_sec" "$TEST_DIR/ws"
+# a staging temp dir is mounted instead of the store itself
+grep -F -- ':/run/secrets:ro,Z' "$TEST_DIR/a_sec"
+grep -F -- "$TEST_DIR/home/.opencode-container-secrets:/run/secrets:ro,Z" "$TEST_DIR/a_sec" && exit 1
+
 # --- env tier sits below file tiers --------------------------------------------
 run_launcher "$TEST_DIR/a_env" "$TEST_DIR/ws" MEMORY_LIMIT=6g
 grep -F -- '--memory=2g' "$TEST_DIR/a_env"

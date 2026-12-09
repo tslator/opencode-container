@@ -146,7 +146,7 @@ your project (see "Workspace Recoverability Precondition" in §3).
 
 **Result:** ✓ Keys cannot be modified or replaced from inside the session, and no broader host path exposes them
 
-**Residual Risk:** **Not none.** Any stored key is readable by a compromised session and exfiltrable via the unrestricted default network. Mitigate with narrow-scope, individually revocable provider keys and a minimal store (see README "Credential Minimization"); per-session key staging is planned (bead `-e9b`).
+**Residual Risk:** **Not none.** Any stored key is readable by a compromised session and exfiltrable via the unrestricted default network. Mitigate with narrow-scope, individually revocable provider keys, a minimal store (see README "Credential Minimization"), and per-session staging (`--secret` / `SECRETS_ONLY`), which mounts only the named keys from a throwaway temp dir instead of the whole store.
 
 ---
 

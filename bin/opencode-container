@@ -18,6 +18,7 @@
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
 #   --pids-limit        Set process count limit (default: 512, e.g., --pids-limit 1024)
 #   --network           Engine network mode passthrough (none/host/bridge/custom; default: engine default)
+#   --secret            Stage only the named secret file into the session (repeatable; default: whole store)
 #   --host-access       Add the engine's host alias so the container can reach host services
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --name S            Herdr workspace label shown in the spaces pane
@@ -79,6 +80,9 @@ Options:
                        OpenCode cannot reach providers), host (shares host
                        network, isolation off), bridge, or a custom network
                        name (default: engine default, unrestricted egress)
+      --secret NAME    Stage only this secret file from the key store into
+                       /run/secrets instead of the whole store (repeatable;
+                       e.g., --secret anthropic_api_key)
       --host-access    Add the engine's host alias so the container can reach host services
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
@@ -123,6 +127,7 @@ Configuration:
     CPU_LIMIT=8                      --cpus 8
     PIDS_LIMIT=512                   --pids-limit 512
     NETWORK_MODE=none                --network none
+    SECRETS_ONLY=a,b                 --secret a --secret b
 
 Environment:
   CONTAINER_ENGINE           podman or docker (auto-detected if unset)
@@ -131,6 +136,7 @@ Environment:
   CPU_LIMIT                  default for --cpus
   PIDS_LIMIT                 default for --pids-limit
   NETWORK_MODE               default for --network
+  SECRETS_ONLY               comma-separated default for --secret
   OPENCODE_CONTAINER_CONFIG  path to the user default config file
   OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
   OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
@@ -181,6 +187,7 @@ ENV_ARGS=()
 MOUNT_ARGS=()
 HOST_ARGS=()
 PORT_ARGS=()
+SECRET_ONLY_CLI=()
 OPENCODE_HELP=0
 
 # --- tiered option resolution -------------------------------------------------
@@ -216,10 +223,11 @@ opt_meta() {
         cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
         pids)         echo "PIDS_LIMIT:PIDS_LIMIT" ;;
         network)      echo "NETWORK_MODE:NETWORK_MODE" ;;
+        secrets_only) echo "SECRETS_ONLY:SECRETS_ONLY" ;;
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids network"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids network secrets_only"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -239,6 +247,7 @@ opt_for_key() {
         CPU_LIMIT)                      echo cpus ;;
         PIDS_LIMIT)                     echo pids ;;
         NETWORK_MODE)                   echo network ;;
+        SECRETS_ONLY)                   echo secrets_only ;;
         *) echo "warning: $1: unknown key: $2" >&2 ;;
     esac
 }
@@ -292,7 +301,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""
+TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -343,6 +352,11 @@ while [[ $# -gt 0 ]]; do
         --network)
             [ "$#" -ge 2 ] || { echo "error: --network requires a value" >&2; exit 2; }
             opt_set network NETWORK_MODE "$2" cli 4
+            shift 2
+            ;;
+        --secret)
+            [ "$#" -ge 2 ] || { echo "error: --secret requires a value" >&2; exit 2; }
+            SECRET_ONLY_CLI+=("$2")
             shift 2
             ;;
         --host-access)
@@ -556,6 +570,7 @@ setup_state_dirs() {
 #CPU_LIMIT=8
 #PIDS_LIMIT=512
 #NETWORK_MODE=none
+#SECRETS_ONLY=anthropic_api_key,github_token
 EOF
     fi
 
@@ -867,6 +882,41 @@ if [ -n "$NETWORK_MODE" ]; then
     esac
 fi
 
+# Per-session credential staging (plan T8): with --secret / SECRETS_ONLY,
+# mount only the named files (copied into a private 700 temp dir, removed on
+# exit) instead of the whole store, so a compromised session sees a minimal
+# key set. Default (empty list) keeps the full read-only store mount.
+if [ "${#SECRET_ONLY_CLI[@]}" -gt 0 ]; then
+    SECRET_ONLY=("${SECRET_ONLY_CLI[@]}")
+elif [ -n "$SECRETS_ONLY" ]; then
+    IFS=',' read -r -a SECRET_ONLY <<< "${SECRETS_ONLY// /}"
+else
+    SECRET_ONLY=()
+fi
+SECRETS_MOUNT=(-v "$secrets_dir:/run/secrets:ro,Z")
+if [ "${#SECRET_ONLY[@]}" -gt 0 ]; then
+    secrets_stage="$(mktemp -d "${TMPDIR:-/tmp}/opencode-container-secrets.XXXXXX")"
+    chmod 700 "$secrets_stage"
+    trap 'rm -rf "$secrets_stage"' EXIT
+    for sname in "${SECRET_ONLY[@]}"; do
+        case "$sname" in
+            *[!A-Za-z0-9._-]*)
+                echo "warning: --secret: ignoring invalid name: $sname" >&2
+                continue
+                ;;
+        esac
+        if [ -f "$secrets_dir/$sname" ]; then
+            cp -p "$secrets_dir/$sname" "$secrets_stage/$sname"
+            chmod 600 "$secrets_stage/$sname"
+        else
+            echo "warning: --secret: not found in $secrets_dir: $sname" >&2
+        fi
+    done
+    [ -n "$(ls -A "$secrets_stage")" ] || \
+        echo "warning: --secret: nothing staged; the session will have no secrets at all" >&2
+    SECRETS_MOUNT=(-v "$secrets_stage:/run/secrets:ro,Z")
+fi
+
 # Secrets-permissions guard (plan T15): README requires the store at 700 with
 # 600 files. setup_state_dirs already re-chmods the dir to 700 every launch,
 # so this mainly catches file drift (and a dir chmod that failed).
@@ -937,7 +987,7 @@ engine_status=0
     -v "$ws_root/share:/app/.local/share:rw,Z" \
     -v "$ws_root/state:/app/.local/state:rw,Z" \
     -v "$ws_root/plans:/app/.claude/plans:rw,Z" \
-    -v "$secrets_dir:/run/secrets:ro,Z" \
+    "${SECRETS_MOUNT[@]}" \
     -v "$WORKSPACE:/workspace:rw,Z" \
     opencode-container:latest "$@" || engine_status=$?
 # Stop the first-launch bdui watcher once the session ends (no orphan pollers).

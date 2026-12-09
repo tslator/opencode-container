@@ -156,6 +156,7 @@ cmd_test() {
             bash tests/e2e/test_skills_e2e.sh
             bash tests/e2e/test_beads_e2e.sh
             bash tests/e2e/test_mounts_e2e.sh
+            bash tests/e2e/test_secrets_staging_e2e.sh
         fi
     )
 }
