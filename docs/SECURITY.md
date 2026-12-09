@@ -1,16 +1,32 @@
 # Security Model & Threat Analysis
 
-**Last Updated:** 2026-11-30  
-**Version:** 1.0
+**Last Updated:** 2026-12-09  
+**Version:** 1.1
+
+Version 1.1 corrects the v1.0 document, which described an *intended* model that
+the launcher did not fully implement (overstated writable-path, secrets, network,
+namespace, and DoS claims). Every statement below reflects the launcher and
+bootstrap as they exist today; the mount model matches the narrow-mount redesign
+(beads `-kxr`/`-6st`, plan `docs/plan-security-hardening.md` T4/T13).
 
 ---
 
 ## Overview
 
-OpenCode Container is a **production-grade sandbox** that isolates the OpenCode CLI to prevent:
-- Escape to host system via kernel exploits
-- Lateral movement to other services
-- Unauthorized access to secrets or workspace
+OpenCode Container is **defense-in-depth for a compromised agent session**: it
+limits what a malicious or prompt-injected OpenCode session, MCP server, or
+skill can reach and modify outside its own task. It reduces blast radius; it
+does **not** prevent a session from reading or leaking exactly what it was
+given — your workspace, your API keys, and your mounted config.
+
+The sandbox aims to prevent:
+
+- Escape to the host via capability abuse or privilege escalation
+- Modification of host state outside an explicit, narrow mount set
+- Access to the key store or other workspaces' state through mounted paths
+
+It does **not** prevent a session from exfiltrating its own mounted data over
+the (unrestricted by default) network — see §2.
 
 This document explains **what is protected, what is not, and how to deploy safely**.
 
@@ -49,21 +65,56 @@ This document explains **what is protected, what is not, and how to deploy safel
 
 ---
 
+### ✓ Mount Model (What a Session Can Actually See)
+
+The launcher mounts **only explicit narrow paths** — the host state directory
+is never mounted as a whole, so everything not listed here is invisible to the
+session:
+
+| Container path | Host source | Mode | Content |
+|---|---|---|---|
+| `/workspace` | current directory | rw | your project |
+| `/app/.config` (+ nested `/app/.config/opencode`) | `~/.opencode-container/.config`, `~/.opencode-container/config` | rw | persistent tool config, OpenCode config |
+| `/app/.opencode` | `~/.opencode-container/.opencode` | rw | installed global skills |
+| `/app/.dolt` | `~/.opencode-container/.dolt` | rw | bd/dolt config |
+| `/app/.local/share`, `/app/.local/state` | `~/.opencode-container/projects/<ws>/share|state` | rw | **this workspace's** sessions and TUI state only |
+| `/app/.claude/plans` | `~/.opencode-container/projects/<ws>/plans` | rw | this workspace's plan-mode files |
+| `/tmp`, `/app/.cache`, `/app/.npm`, `/app/.bun`, `/app/.java`, `/app/.beads`, `/app/.claude` | tmpfs | rw, size-capped | rebuildable caches, discarded at exit |
+| `/run/secrets` | `~/.opencode-container-secrets` | **ro** | API keys (single mount, see below) |
+| everything else | image rootfs | **read-only** (`--read-only`) | binaries, libraries |
+
+Not reachable from any session: the key store except via the single `:ro`
+mount, other workspaces' `projects/` state, launcher-owned files
+(`launcher.conf`, `profiles/`, bdui state), and the dev-override bin dir
+(`~/.opencode-container-dev/bin`, mounted `:ro` at `/opt/host-tools` only when
+present). The same narrow set applies to the `skills` subcommand run site.
+
+Installs created before this model are migrated automatically on first launch
+(or `init`): `~/.opencode-container/secrets/` and `~/.opencode-container/bin/`
+move to the new external locations, and a V1 persisted config is upgraded to
+V2 `permissions` rules (original kept as `.bak`).
+
+**Result:** ✓ No agent-writable host path leads to secrets, host-executable
+binaries, or other projects' state.
+
+**Residual Risk:** The listed rw mounts *are* host paths — a destructive
+session can corrupt your config, your own workspace's session history, and
+your project (see "Workspace Recoverability Precondition" in §3).
+
+---
+
 ### ✓ File System Escape
 
 **Threat:** OpenCode breaks out of `/workspace` and accesses host system files.
 
 **Mitigation:**
-- `--read-only` makes container root filesystem immutable
-- Writable paths limited to:
-  - `/workspace` (project directory, read-write)
-  - `/tmp` (tmpfs, cleared on exit)
-  - `/app/.local/{share,state}` (session/cache data, isolated per workspace)
-  - `/run/secrets` (read-only, secrets only)
+- `--read-only` makes the container root filesystem immutable
+- Writable paths are exactly the rw/tmpfs rows in the Mount Model table above
+- Bind-mounted paths are individually chosen; the parent state dir is not mounted
 
-**Result:** ✓ File system escape is prevented (cannot modify system binaries or escape mount points)
+**Result:** ✓ Escape beyond the explicit mount set is prevented (cannot modify system binaries or reach unmounted host paths)
 
-**Residual Risk:** Very low; relies on correct mount configuration in launcher.
+**Residual Risk:** Very low; relies on correct mount configuration in the launcher (covered by `tests/e2e/test_mounts_e2e.sh`, which probes the boundaries from inside a real container).
 
 ---
 
@@ -71,12 +122,12 @@ This document explains **what is protected, what is not, and how to deploy safel
 
 **Threat:** OpenCode breaks out of container namespaces and accesses host network/IPC/PID.
 
-**Mitigation:**
+**Mitigation (actual launcher flags):**
 - `--pid=private`: PID namespace isolated (cannot see/kill host processes)
 - `--ipc=private`: IPC namespace isolated (cannot access host message queues/shared memory)
-- `--uts=private`: UTS namespace isolated (hostname is sandboxed)
+- `--userns=keep-id` **on podman only** (rootless): the container UID maps to your host UID; on docker, user remapping depends on the daemon's configuration (rootless docker or `--userns-remap`), not on the launcher
+- No `--uts` flag is passed; the hostname namespace is engine-default
 - Network namespace isolated by the engine (the launcher passes no `--network` flag, so the engine's default bridge applies). Egress to the internet is **unrestricted by default**; host/LAN reachability is engine- and host-firewall-dependent. `--host-access` only adds a host alias (`host.docker.internal` / `host.containers.internal`) — it is not a firewall.
-- `--userns-remap`: User namespace remapping (UID 0 in container is UID 1000+ on host)
 
 **Result:** ✓ Processes and IPC are isolated; the network namespace is isolated too, but default egress to the internet is unrestricted (see README "Network Egress")
 
@@ -89,29 +140,30 @@ This document explains **what is protected, what is not, and how to deploy safel
 **Threat:** OpenCode reads or exfiltrates API keys mounted at `/run/secrets`.
 
 **Mitigation:**
-- `/run/secrets` is mounted read-only
-- Secrets are injected via Docker secret files (not env vars)
-- Bootstrap whitelist enforces only approved secrets can be loaded
-- Read-only filesystem prevents `tee` / `cp` exfiltration
+- The key store (`~/.opencode-container-secrets/`) lives **outside** every mounted tree; `/run/secrets` is its single, read-only mount — no writable alternate path exists inside the container
+- The bootstrap loads only whitelisted filenames (`SUPPORTED_SECRET_NAMES`)
+- **Honest caveat:** the bootstrap then exports those files into the session's **environment** (`os.environ`), so every process in the container — including MCP servers and subprocesses — can read every mounted key, and the read-only filesystem does not stop an env var from being sent over the network
 
-**Result:** ✓ Secrets can be read (intentional) but not extracted or corrupted
+**Result:** ✓ Keys cannot be modified or replaced from inside the session, and no broader host path exposes them
 
-**Residual Risk:** None; files are explicitly intended for OpenCode to read.
+**Residual Risk:** **Not none.** Any stored key is readable by a compromised session and exfiltrable via the unrestricted default network. Mitigate with narrow-scope, individually revocable provider keys and a minimal store (see README "Credential Minimization"); per-session key staging is planned (bead `-e9b`).
 
 ---
 
-### ✓ Denial of Service (Memory/CPU)
+### ⚠️ Denial of Service (Memory/CPU) — Partial
 
 **Threat:** OpenCode consumes all host memory or CPU, starving other processes.
 
 **Mitigation:**
-- `--memory=LIMIT` enforces memory cap (default 2GB)
-- `--cpus=LIMIT` enforces CPU cap (default 1.0, requires cgroup v2 + systemd user session)
-- `/tmp` is tmpfs with 512MB size limit
+- `--memory=LIMIT` enforces a memory cap (launcher default **4g**)
+- `--cpus=LIMIT` enforces a CPU cap (launcher default **4**; requires cgroup v2 + systemd user session, else rootless podman warns and ignores them)
+- tmpfs mounts (`/tmp` 512m, `/app/.cache` 2g, etc.) are size-capped
 
-**Result:** ✓ DoS from resource exhaustion is prevented
+**Result:** ⚠️ Memory and CPU exhaustion is bounded; **disk and process-count exhaustion is not**:
+- No `--pids-limit` — a fork bomb is only bounded by host policy
+- No disk quota on the rw bind mounts — writes to `/workspace` or `/app/.local/*` consume host disk without limit
 
-**Residual Risk:** Very low; cgroup limits are kernel-enforced.
+**Residual Risk:** Moderate on shared or disk-constrained hosts (tracked as bead `-5y4`).
 
 ---
 
@@ -124,6 +176,16 @@ This document explains **what is protected, what is not, and how to deploy safel
 **Mitigation:** None. This is the intended behavior.
 
 **Action:** Only use API keys and credentials you're willing to trust OpenCode with. Assume any key passed to this container could be exfiltrated or leaked in LLM context windows.
+
+---
+
+### ✗ Network Egress
+
+**Threat:** A compromised session or malicious MCP server sends mounted data (workspace files, env-var keys) to any internet endpoint.
+
+**Mitigation:** None by default — the launcher sets no `--network` flag and no egress filter. `--host-access` *widens* reachability (adds the host alias); it is not a control.
+
+**Action:** Enforce egress at the host/firewall level, or run the container on a network namespace with an egress policy (Kubernetes NetworkPolicy, a proxy, nftables rules for the container's interface). An opt-in launcher egress flag is tracked as bead `-g5d`.
 
 ---
 
@@ -220,9 +282,9 @@ This document explains **what is protected, what is not, and how to deploy safel
 - Removing `--read-only`, `--cap-drop=ALL`, or `--security-opt`
 - **Never do this**; it defeats all sandbox protections
 
-**Mounting Secrets from /home**
-- Risk of accidental exfiltration or workspace pollution
-- Use `/run/secrets` (tmpfs, ephemeral)
+**Mounting Additional Host Paths Beyond the Launcher's Set**
+- The launcher's own key-store mount (`~/.opencode-container-secrets` → `/run/secrets:ro`) is deliberate and narrow; adding *broader* host mounts (whole home dir, `~/.ssh`, other projects) re-creates the exposure the narrow-mount model removed
+- If you script your own `docker`/`podman run`, replicate only the mount set in the Mount Model table (README "Manual Container Run" has a working example)
 
 **Production Databases**
 - OpenCode is not intended for direct database access
@@ -237,9 +299,17 @@ This document explains **what is protected, what is not, and how to deploy safel
 
 ### ⚠️ Workspace Recoverability Precondition (Blanket-Approval Mode)
 
-The shipped config uses blanket tool approval (`"permission": "allow"`, migrated to an allow-all permissions base), so the agent modifies or deletes workspace files **without prompting**. A model mistake or a prompt-injection attack then becomes silent data loss. Path-scoped permission rules are UX guardrails, not a security boundary — the shell tool bypasses them (confirmed in `docs/plan-security-hardening.md` T14 findings).
+The shipped config uses an allow-all permissions base (V2 `permissions` rules:
+allow-all first, with `ask` overrides for `.env` reads and MCP tool calls and
+`deny` for the browser tool), so for ordinary files the agent modifies or
+deletes workspace content **without prompting**. A model mistake or a
+prompt-injection attack then becomes silent data loss. Path-scoped permission
+rules are UX guardrails, not a security boundary — the shell tool bypasses them
+(confirmed in `docs/plan-security-hardening.md` T14 findings).
 
-Note also that the agent's writes land on **real host paths**: `/workspace` is a bind mount of your project directory, so destructive actions are host-destructive, not sandbox-confined.
+Note also that the agent's writes land on **real host paths**: `/workspace` is
+a bind mount of your project directory, so destructive actions are
+host-destructive, not sandbox-confined.
 
 **Precondition:** run blanket-approval mode only against
 
@@ -332,7 +402,10 @@ This security model assumes:
   ```bash
   docker diff <container> | grep CHANGED
   ```
-  Should only see changes in `/workspace` and `/tmp`.
+  Should only show changes in the rw mount set: `/workspace`,
+  `/app/.config`, `/app/.opencode`, `/app/.dolt`, `/app/.local/{share,state}`,
+  `/app/.claude/plans`, and the tmpfs caches (`/tmp`, `/app/.cache`, …).
+  Anything else indicates a mount-model regression.
 
 ---
 
@@ -403,7 +476,8 @@ Before deploying to production:
 
 - [ ] Read this entire document and understand assumptions
 - [ ] Run Trivy scan: `docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy image opencode-container:latest`
-- [ ] Verify namespace flags: `grep "\-\-pid=private \-\-ipc=private" bin/opencode-container`
+- [ ] Verify the launcher's security flags: `grep -E '\-\-(read-only|cap-drop|security-opt|pid|ipc)' bin/opencode-container`
+- [ ] Verify no broad state-dir mount: `grep -F '$ocd_dir:/app' bin/opencode-container` must print nothing
 - [ ] Rotate all API keys and issue new tokens for this deployment
 - [ ] Set memory/CPU limits appropriate for your infrastructure
 - [ ] Enable audit logging if required by compliance
@@ -419,7 +493,7 @@ Before deploying to production:
 | Term | Definition |
 |------|-----------|
 | **CAP_SYS_ADMIN** | Linux capability allowing administrative operations (mount, namespace manipulation) |
-| **Distroless** | Minimal container image with only runtime (no shell, package manager, or build tools) |
+| **Distroless** | Minimal container image with only runtime (no package manager or build tools; a minimal POSIX shell is included because OpenCode's shell tool requires one) |
 | **Namespace** | Kernel abstraction isolating resources (PID, IPC, network, filesystem, UTS, user) |
 | **Cgroup** | Kernel mechanism for resource limiting (memory, CPU, I/O) |
 | **SARIF** | Standard format for security tool results (GitHub integrates via SARIF) |
@@ -442,4 +516,3 @@ Before deploying to production:
 ---
 
 **Questions?** File an issue at https://github.com/tslator/opencode-container/issues
-

@@ -1,13 +1,13 @@
 # OpenCode Container
 
-Run the [OpenCode](https://opencode.ai) CLI inside a locked-down container (Docker or Podman): read-only root filesystem, all Linux capabilities dropped, privilege escalation blocked, and API keys loaded from files instead of the command line. Your current directory is mounted as the only writable workspace.
+Run the [OpenCode](https://opencode.ai) CLI inside a locked-down container (Docker or Podman): read-only root filesystem, all Linux capabilities dropped, privilege escalation blocked, and API keys loaded from files instead of the command line. Only a narrow, explicit set of paths is writable — your workspace, per-workspace state, and ephemeral caches — never the whole host state directory.
 
 Run it with the canonical launcher:
 
 - **`bin/opencode-container`** (recommended) — persists everything to `~/.opencode-container/` and works from any directory.
 
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="OpenCode Container hero: the real container run flags the wrapper applies — read-only filesystem, all capabilities dropped, no-new-privileges, 4 GB memory and 4 CPU limits, secrets mounted read-only, current directory as the only writable workspace">
+  <img src="./assets/readme/hero.svg" width="100%" alt="OpenCode Container hero: the real container run flags the wrapper applies — read-only filesystem, all capabilities dropped, no-new-privileges, 4 GB memory and 4 CPU limits, secrets mounted read-only at /run/secrets, and only a narrow explicit set of writable mounts">
 </p>
 
 ## Getting Started
@@ -243,7 +243,7 @@ The container applies several independent layers of restriction:
 - **No privilege escalation:** `--security-opt=no-new-privileges` blocks setuid/setgid exploits
 - **Non-root user:** runs as UID 1000 (configurable at build time)
 - **Resource limits:** the wrapper defaults to 4 GB memory / 4 CPUs
-- **File-based secrets:** keys mounted read-only at `/run/secrets` — never baked into the image or passed on the command line
+- **File-based secrets:** keys mounted read-only at `/run/secrets` — never baked into the image or passed on the command line; the bootstrap exports them into the session environment, so treat every stored key as readable by anything running in the session (see [Credential Minimization](#credential-minimization))
 - **SELinux-compatible bind mounts:** host mounts use the private `:Z` label so Fedora's SELinux policy permits the image to access them
 
 ## Secrets Management
