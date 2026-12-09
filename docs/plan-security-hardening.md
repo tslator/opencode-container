@@ -237,6 +237,8 @@ Extra edge coverage found beyond the old checklist (not requested, but shows the
 2. Add a launcher test that two distinct workspace paths sharing a basename get separate `projects/<slug>` dirs, and exercise the `cksum` fallback path (line 614) — a real hash collision cannot be constructed.
 3. (Optional, low priority) bdui slow-response stub to exercise the `curl -m` timeout path; the dead-server test already covers the failure class.
 
+*Done (2026-12-09, bead `-598`).* Recommendation 1: `tests/integration/test_config.sh` now covers the empty value (`KEY=` → built-in default), unicode value (verbatim passthrough), duplicate-key last-wins, and the `ignoring line without '='` warning. Recommendation 2: `tests/integration/test_launcher.sh` launches two workspaces sharing the basename `proj` and asserts distinct `projects/proj-<hash>` dirs (on disk and in the mount args), plus a `sha1sum`-stubbed run proving the `cksum` fallback produces the exact expected slug. Recommendation 3 deliberately skipped as low value over the existing dead-server test.
+
 **T12. Bead tracking.** One top-level bead per T1–T11, T13–T15; dependencies where noted. (Done at plan approval; beads `-15y -5hv -82j -kxr -88s -5y4 -jvg -a14 -21o -6h8 -qc2 -6st -apc -a95`.)
 
 **T15. Secrets-permissions guard.** *(P2 hardening, not docs)* Launcher warns (existing warning style) when the secrets dir isn't `700` or secret files are group/world-readable — README already requires these modes but nothing checks them.

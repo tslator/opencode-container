@@ -89,6 +89,35 @@ grep -F -- '--pids-limit=512' "$TEST_DIR/args_docker"
 grep -Fx -- '--uts=private' "$TEST_DIR/args_docker" && exit 1
 rm "$TEST_DIR/bin/docker"
 
+# workspace slug uniqueness (T11 audit, bead -598): two workspaces sharing a
+# basename must land in distinct projects/<slug> dirs; when sha1sum yields
+# nothing, the cksum fallback keeps the suffix deterministic.
+mkdir -p "$TEST_DIR/slug/a/proj" "$TEST_DIR/slug/b/proj"
+for p in a b; do
+    ARGS_FILE="$TEST_DIR/args_slug_$p" \
+    HOME="$TEST_DIR/home" \
+    PATH="$TEST_DIR/bin:$PATH" \
+    OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+    OPENCODE_WORKSPACE="$TEST_DIR/slug/$p/proj" \
+      "$ROOT_DIR/bin/opencode-container"
+done
+slug_a="$(grep -oE 'projects/proj-[0-9a-f]+' "$TEST_DIR/args_slug_a" | head -1)"
+slug_b="$(grep -oE 'projects/proj-[0-9a-f]+' "$TEST_DIR/args_slug_b" | head -1)"
+[ -n "$slug_a" ] && [ -n "$slug_b" ] && [ "$slug_a" != "$slug_b" ]
+[ -d "$TEST_DIR/home/.opencode-container/$slug_a" ]
+[ -d "$TEST_DIR/home/.opencode-container/$slug_b" ]
+mkdir -p "$TEST_DIR/bin_nosha"
+printf '#!/bin/sh\nexit 0\n' > "$TEST_DIR/bin_nosha/sha1sum"
+chmod +x "$TEST_DIR/bin_nosha/sha1sum"
+slug_ws="$TEST_DIR/slug/a/proj"
+ARGS_FILE="$TEST_DIR/args_cksum" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin_nosha:$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$slug_ws" \
+  "$ROOT_DIR/bin/opencode-container"
+grep -F -- "/projects/proj-$(printf '%s' "$slug_ws" | cksum | tr -d ' ')/share:/app/.local/share:rw,Z" "$TEST_DIR/args_cksum"
+
 # assert_mount_sources FILE — every -v mount source inside ocd_dir must be an
 # allow-listed subpath (config, .config, .opencode, .dolt, projects/<ws>/...).
 # Catches regressions re-exposing secrets, launcher state, or other projects

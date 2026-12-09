@@ -103,6 +103,28 @@ run_launcher "$TEST_DIR/a_odd" "$TEST_DIR/ws" -- --config "$TEST_DIR/odd.conf"
 grep -F -- 'unknown key: BOGUS_KEY' "$TEST_DIR/stderr"
 grep -F -- '--memory=3g' "$TEST_DIR/a_odd"
 
+# --- parser edge cases (T11 audit: -598) ----------------------------------------
+# empty value: parses cleanly, empty string falls through to the built-in default
+printf 'MEMORY_LIMIT=\n' > "$TEST_DIR/empty.conf"
+run_launcher "$TEST_DIR/a_empty" "$TEST_DIR/ws" -- --config "$TEST_DIR/empty.conf"
+grep -F -- '--memory=4g' "$TEST_DIR/a_empty"
+
+# unicode value passes through verbatim
+printf 'OPENCODE_CONTAINER_TAB_LABEL=ünïcødé ✓\n' > "$TEST_DIR/uni.conf"
+run_launcher "$TEST_DIR/a_uni" "$TEST_DIR/ws" -- --config "$TEST_DIR/uni.conf"
+grep -Fx -- 'OPENCODE_CONTAINER_TAB_LABEL=ünïcødé ✓' "$TEST_DIR/a_uni"
+
+# duplicate key in one file: last occurrence wins
+printf 'MEMORY_LIMIT=2g\nMEMORY_LIMIT=9g\n' > "$TEST_DIR/dup.conf"
+run_launcher "$TEST_DIR/a_dup" "$TEST_DIR/ws" -- --config "$TEST_DIR/dup.conf"
+grep -F -- '--memory=9g' "$TEST_DIR/a_dup"
+
+# line without '=' warns and is skipped; following lines still parse
+printf 'JUSTKEY\nMEMORY_LIMIT=3g\n' > "$TEST_DIR/noeq.conf"
+run_launcher "$TEST_DIR/a_noeq" "$TEST_DIR/ws" -- --config "$TEST_DIR/noeq.conf"
+grep -F -- "ignoring line without '=': JUSTKEY" "$TEST_DIR/stderr"
+grep -F -- '--memory=3g' "$TEST_DIR/a_noeq"
+
 # --- --print-config shows values and source tiers --------------------------------
 run_launcher "$TEST_DIR/a_print" "$TEST_DIR/ws" -- --print-config
 grep -F -- 'memory' "$TEST_DIR/stdout" | grep -F -- 'opencode-container.conf'
