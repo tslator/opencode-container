@@ -280,6 +280,59 @@ On SELinux-enabled hosts such as Fedora, the launcher applies the private
 `:Z` label to its bind mounts automatically. This relabels the mounted paths
 for container use while leaving their normal permissions unchanged.
 
+### Credential Minimization
+
+**Threat framing.** The launcher bind-mounts the *entire*
+`~/.opencode-container/secrets/` directory read-only at `/run/secrets` on
+every launch (`bin/opencode-container:734`), and the bootstrap loads **every**
+supported secret file in that directory into the session environment
+(`bootstrap.py:94-118` iterates the directory and exports each whitelisted
+filename — the whitelist is `SUPPORTED_SECRET_NAMES`, `bootstrap.py:22-29` —
+as an environment variable). There is no per-session selection: every session
+gets every key you have stored. A compromised session — or a malicious MCP
+server or skill running inside one — can therefore exfiltrate **all**
+providers' keys, not just the one that session needed.
+
+What you can do today, with the mechanisms that actually exist:
+
+1. **Use narrow-scope provider keys.** Where your provider supports it, create
+   project-scoped, individually revocable, or per-agent API keys (Anthropic
+   and OpenAI consoles both offer this) instead of dropping your root account
+   key into the secrets dir. A leak then costs one scoped key, and revocation
+   is surgical.
+2. **Keep the directory minimal.** Store only the files you currently use and
+   delete stale keys. The `700` directory / `600` file modes required above
+   limit host-side reads, but every file in the directory is mounted into
+   every container regardless of whether the bootstrap whitelists its name —
+   unsupported filenames are not exported as env vars, yet they remain
+   readable inside the session.
+3. **Per-session minimization today requires manual staging.** The secrets
+   path has no flag, config key, or env override: the launcher derives it
+   directly from `$HOME` (`ocd_dir="$HOME/.opencode-container"`,
+   `bin/opencode-container:158`; mount at line 734). The only honest
+   workaround is to run with a different `HOME`, which relocates the *whole*
+   state directory — config, sessions, and projects included — so it must be
+   seeded first:
+
+   ```bash
+   HOME=/tmp/oc-min bin/opencode-container init   # creates /tmp/oc-min/.opencode-container
+   # copy the config you need into /tmp/oc-min/.opencode-container/config/, then
+   # place ONLY the secret files this session needs in
+   # /tmp/oc-min/.opencode-container/secrets/
+   HOME=/tmp/oc-min bin/opencode-container
+   ```
+
+   This works but is heavy-handed: it is a separate profile, not a filtered
+   view of your normal one.
+
+**Planned.** An optional launcher flag that stages only the needed secret
+files into a temporary directory mounted at `/run/secrets` is **planned and
+tracked separately** (the code half is deferred to a host run with a
+container engine available for integration tests). Its staging target must
+coordinate with the mount-narrowing work (T2/T4, beads `-5hv`/`-kxr`) so the
+temp-dir layout matches the post-move secrets store. Until that flag lands,
+the launcher cannot do per-session staging on its own.
+
 ## Data Persistence & Configuration
 
 When using the wrapper script (`bin/opencode-container`):
@@ -410,6 +463,52 @@ reaching host-run services such as model gateways.
   }
 }
 ```
+
+### Network Egress
+
+By default the container joins the engine's default bridge network and has
+**unrestricted internet egress**. The launcher never passes `--network` — the
+run command is built in `bin/opencode-container:717-739` and contains no
+network flag — and this is intentional: OpenCode needs outbound access to
+reach model-provider APIs, and first launches fetch npm-based
+providers/plugins and `npx`/`uvx` MCP servers on demand.
+
+`--host-access` is **not a firewall** and does not by itself expose or protect
+anything: it only adds the engine's host alias (`host.docker.internal` for
+Docker, `host.containers.internal` for Podman) via `--add-host`
+(`bin/opencode-container:461-466`). Whether the default bridge can reach host
+or LAN services is engine- and host-firewall-dependent, with or without the
+flag.
+
+**How to restrict egress today.** The launcher has no `--network` flag and no
+engine-arg passthrough: the config tiers accept only the fixed key set and
+warn on unknown keys (`opt_for_key`, `bin/opencode-container:204-220`), so
+there is no `ENGINE_ARGS`-style escape hatch. What actually exists:
+
+- **Engine-level network configuration** — define a restricted podman/docker
+  network (or firewall rules on the bridge) and make it the engine default,
+  or
+- **Modify the launcher** to add `--network=none` or `--network=<name>` to
+  the run command, or
+- **Proxy forwarding** (`bin/opencode-container:672-674`,
+  `bin/lib/common.sh:42-60`) forwards credential-free
+  `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` into the container. This lets you
+  route egress through a filtering proxy, but it is filtering, not blocking:
+  anything that ignores proxy env vars still connects directly.
+
+Regardless of egress policy, the container's own network namespace stays
+isolated from the host's — what is unrestricted is outbound internet traffic,
+not host-internal interfaces.
+
+**Honest limits of `--network=none`.** Cutting egress entirely breaks the
+model-provider APIs (OpenCode cannot answer at all), on-demand npm
+provider/plugin downloads, MCP/remote servers reached via `npx`/`uvx`, and
+web search. Use it only for fully offline workflows against a locally
+reachable model.
+
+An optional launcher flag for egress gating (e.g. `--network=none` /
+host-LAN blocking) is **planned** and tracked separately; until it lands, use
+the escape hatches above.
 
 ### Development Commands
 
