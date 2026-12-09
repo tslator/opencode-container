@@ -49,7 +49,7 @@ The `bin/opencode-container` script is the recommended way to run OpenCode Conta
 - Uses the current directory as the workspace
 - Works from any directory once added to your PATH
 
-Run `bin/opencode-container init` once to create `~/.opencode-container/` and seed the default config up front; it is idempotent and never overwrites your edits (normal launches also self-create the state dirs, so init is convenience, not a requirement).
+Run `bin/opencode-container init` once to create `~/.opencode-container/` and seed the default config up front; it is idempotent and never overwrites your edits (normal launches also self-create the state dirs, so init is convenience, not a requirement). Installs created before the narrow-mount change are migrated automatically on the next launch or `init`: `~/.opencode-container/secrets/` moves to `~/.opencode-container-secrets/`, a dev-override `~/.opencode-container/bin/` moves to `~/.opencode-container-dev/bin/`, and a persisted `config/opencode.json` still using the V1 `"permission"` key is upgraded to the V2 `permissions` rules (original saved as `config/opencode.json.bak`).
 
 #### Options
 
