@@ -65,6 +65,7 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `--memory` | `4g` | Container memory limit |
 | `--cpus` | `4` | Container CPU count |
 | `--pids-limit` | `512` | Container process count limit (bounds fork bombs) |
+| `--network` | engine default | Engine network mode passthrough: `none` (no egress at all), `host` (host network, isolation off), `bridge`, or a custom network name |
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
 | `--tab-label S` | `main session` | Herdr tab label for the OpenCode tab (empty keeps herdr's default `1`; see `--herdr`) |
 | `--name S` | workspace folder name | Herdr workspace label (spaces pane); see `--herdr` |
@@ -114,6 +115,7 @@ Recognized keys (identical to the environment variable names):
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
 | `PIDS_LIMIT=512` | `--pids-limit 512` |
+| `NETWORK_MODE=none` | `--network none` |
 
 Example `~/.opencode-container/launcher.conf`:
 
@@ -477,48 +479,41 @@ reaching host-run services such as model gateways.
 ### Network Egress
 
 By default the container joins the engine's default bridge network and has
-**unrestricted internet egress**. The launcher never passes `--network` — the
-run command is built in `bin/opencode-container:717-739` and contains no
-network flag — and this is intentional: OpenCode needs outbound access to
-reach model-provider APIs, and first launches fetch npm-based
+**unrestricted internet egress**. The launcher passes no `--network` flag
+unless you ask it to, and this is intentional: OpenCode needs outbound access
+to reach model-provider APIs, and first launches fetch npm-based
 providers/plugins and `npx`/`uvx` MCP servers on demand.
 
 `--host-access` is **not a firewall** and does not by itself expose or protect
 anything: it only adds the engine's host alias (`host.docker.internal` for
-Docker, `host.containers.internal` for Podman) via `--add-host`
-(`bin/opencode-container:461-466`). Whether the default bridge can reach host
-or LAN services is engine- and host-firewall-dependent, with or without the
-flag.
+Docker, `host.containers.internal` for Podman) via `--add-host`. Whether the
+default bridge can reach host or LAN services is engine- and
+host-firewall-dependent, with or without the flag.
 
-**How to restrict egress today.** The launcher has no `--network` flag and no
-engine-arg passthrough: the config tiers accept only the fixed key set and
-warn on unknown keys (`opt_for_key`, `bin/opencode-container:204-220`), so
-there is no `ENGINE_ARGS`-style escape hatch. What actually exists:
+**Restricting egress.** The launcher offers `--network` (config key
+`NETWORK_MODE`) as a passthrough to the engine's `--network` option:
 
-- **Engine-level network configuration** — define a restricted podman/docker
-  network (or firewall rules on the bridge) and make it the engine default,
-  or
-- **Modify the launcher** to add `--network=none` or `--network=<name>` to
-  the run command, or
-- **Proxy forwarding** (`bin/opencode-container:672-674`,
-  `bin/lib/common.sh:42-60`) forwards credential-free
-  `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` into the container. This lets you
-  route egress through a filtering proxy, but it is filtering, not blocking:
-  anything that ignores proxy env vars still connects directly.
+- `--network none` — no network at all. The launcher warns: OpenCode cannot
+  reach model-provider APIs, on-demand npm provider/plugin downloads,
+  `npx`/`uvx` MCP servers, or web search — all stop working. Use only for
+  fully offline workflows against a locally reachable model.
+- `--network <name>` — join a network you defined on the engine. This is how
+  you get *partial* egress (e.g. internet but no host/LAN access): create an
+  internal network (`podman network create --internal`, or the docker
+  equivalent) with a filtering gateway or firewall rules, and route or proxy
+  what you want to allow.
+- `--network host` — the session shares the host network namespace; container
+  network isolation is disabled entirely. The launcher warns when you pick it.
+
+For finer control beyond network names, the existing escape hatches remain:
+engine-level firewall configuration on the bridge, or proxy forwarding
+(`HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` are forwarded credential-free into the
+container — filtering, not blocking: anything that ignores proxy env vars
+still connects directly).
 
 Regardless of egress policy, the container's own network namespace stays
 isolated from the host's — what is unrestricted is outbound internet traffic,
 not host-internal interfaces.
-
-**Honest limits of `--network=none`.** Cutting egress entirely breaks the
-model-provider APIs (OpenCode cannot answer at all), on-demand npm
-provider/plugin downloads, MCP/remote servers reached via `npx`/`uvx`, and
-web search. Use it only for fully offline workflows against a locally
-reachable model.
-
-An optional launcher flag for egress gating (e.g. `--network=none` /
-host-LAN blocking) is **planned** and tracked separately; until it lands, use
-the escape hatches above.
 
 ### Development Commands
 

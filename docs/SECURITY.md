@@ -127,7 +127,7 @@ your project (see "Workspace Recoverability Precondition" in §3).
 - `--ipc=private`: IPC namespace isolated (cannot access host message queues/shared memory)
 - `--userns=keep-id` **on podman only** (rootless): the container UID maps to your host UID; on docker, user remapping depends on the daemon's configuration (rootless docker or `--userns-remap`), not on the launcher
 - `--uts=private` **on podman only** (docker isolates the UTS namespace by default and only accepts `--uts=host` to opt out): the container hostname is sandboxed
-- Network namespace isolated by the engine (the launcher passes no `--network` flag, so the engine's default bridge applies). Egress to the internet is **unrestricted by default**; host/LAN reachability is engine- and host-firewall-dependent. `--host-access` only adds a host alias (`host.docker.internal` / `host.containers.internal`) — it is not a firewall.
+- Network namespace isolated by the engine (the launcher passes no `--network` flag by default, so the engine's default bridge applies; `--network`/`NETWORK_MODE` passes a value through when set — `none` for no egress, a custom network name for filtered egress, `host` which disables network isolation and warns). Egress to the internet is **unrestricted by default**; host/LAN reachability is engine- and host-firewall-dependent. `--host-access` only adds a host alias (`host.docker.internal` / `host.containers.internal`) — it is not a firewall.
 
 **Result:** ✓ Processes and IPC are isolated; the network namespace is isolated too, but default egress to the internet is unrestricted (see README "Network Egress")
 
@@ -182,9 +182,9 @@ your project (see "Workspace Recoverability Precondition" in §3).
 
 **Threat:** A compromised session or malicious MCP server sends mounted data (workspace files, env-var keys) to any internet endpoint.
 
-**Mitigation:** None by default — the launcher sets no `--network` flag and no egress filter. `--host-access` *widens* reachability (adds the host alias); it is not a control.
+**Mitigation:** None by default — the launcher sets no `--network` flag and no egress filter unless you pass `--network` (config key `NETWORK_MODE`). `--host-access` *widens* reachability (adds the host alias); it is not a control.
 
-**Action:** Enforce egress at the host/firewall level, or run the container on a network namespace with an egress policy (Kubernetes NetworkPolicy, a proxy, nftables rules for the container's interface). An opt-in launcher egress flag is tracked as bead `-g5d`.
+**Action:** Enforce egress at the host/firewall level, or use the launcher's `--network` passthrough: `--network none` for no egress at all (breaks provider access — offline workflows only), or join an engine network with an egress policy (`podman network create --internal` plus a filtering gateway, Kubernetes NetworkPolicy, nftables rules for the container's interface).
 
 ---
 

@@ -54,6 +54,13 @@ grep -F -- '--pids-limit=300' "$TEST_DIR/a_pids"
 run_launcher "$TEST_DIR/a_pids_cli" "$TEST_DIR/ws" -- --pids-limit 64
 grep -F -- '--pids-limit=64' "$TEST_DIR/a_pids_cli"
 
+# --- NETWORK_MODE tier (--network) -----------------------------------------------
+printf 'MEMORY_LIMIT=2g\nNETWORK_MODE=internal-net\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_net" "$TEST_DIR/ws"
+grep -Fx -- '--network=internal-net' "$TEST_DIR/a_net"
+run_launcher "$TEST_DIR/a_net_cli" "$TEST_DIR/ws" -- --network none
+grep -Fx -- '--network=none' "$TEST_DIR/a_net_cli"
+
 # --- env tier sits below file tiers --------------------------------------------
 run_launcher "$TEST_DIR/a_env" "$TEST_DIR/ws" MEMORY_LIMIT=6g
 grep -F -- '--memory=2g' "$TEST_DIR/a_env"

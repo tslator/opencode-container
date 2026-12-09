@@ -17,6 +17,7 @@
 #   --memory            Set memory limit (default: 4g, e.g., --memory 8g)
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
 #   --pids-limit        Set process count limit (default: 512, e.g., --pids-limit 1024)
+#   --network           Engine network mode passthrough (none/host/bridge/custom; default: engine default)
 #   --host-access       Add the engine's host alias so the container can reach host services
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --name S            Herdr workspace label shown in the spaces pane
@@ -74,6 +75,10 @@ Options:
       --cpus N         Set CPU count (default: 4, e.g., --cpus 8)
       --pids-limit N   Set process count limit (default: 512, bounds fork
                        bombs; e.g., --pids-limit 1024)
+      --network MODE   Engine network mode passthrough: none (full isolation,
+                       OpenCode cannot reach providers), host (shares host
+                       network, isolation off), bridge, or a custom network
+                       name (default: engine default, unrestricted egress)
       --host-access    Add the engine's host alias so the container can reach host services
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
@@ -117,6 +122,7 @@ Configuration:
     MEMORY_LIMIT=8g                  --memory 8g
     CPU_LIMIT=8                      --cpus 8
     PIDS_LIMIT=512                   --pids-limit 512
+    NETWORK_MODE=none                --network none
 
 Environment:
   CONTAINER_ENGINE           podman or docker (auto-detected if unset)
@@ -124,6 +130,7 @@ Environment:
   MEMORY_LIMIT               default for --memory
   CPU_LIMIT                  default for --cpus
   PIDS_LIMIT                 default for --pids-limit
+  NETWORK_MODE               default for --network
   OPENCODE_CONTAINER_CONFIG  path to the user default config file
   OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
   OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
@@ -208,10 +215,11 @@ opt_meta() {
         memory)       echo "MEMORY_LIMIT:MEMORY_LIMIT" ;;
         cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
         pids)         echo "PIDS_LIMIT:PIDS_LIMIT" ;;
+        network)      echo "NETWORK_MODE:NETWORK_MODE" ;;
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids network"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -230,6 +238,7 @@ opt_for_key() {
         MEMORY_LIMIT)                   echo memory ;;
         CPU_LIMIT)                      echo cpus ;;
         PIDS_LIMIT)                     echo pids ;;
+        NETWORK_MODE)                   echo network ;;
         *) echo "warning: $1: unknown key: $2" >&2 ;;
     esac
 }
@@ -283,7 +292,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""
+TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -329,6 +338,11 @@ while [[ $# -gt 0 ]]; do
         --pids-limit)
             [ "$#" -ge 2 ] || { echo "error: --pids-limit requires a value" >&2; exit 2; }
             opt_set pids PIDS_LIMIT "$2" cli 4
+            shift 2
+            ;;
+        --network)
+            [ "$#" -ge 2 ] || { echo "error: --network requires a value" >&2; exit 2; }
+            opt_set network NETWORK_MODE "$2" cli 4
             shift 2
             ;;
         --host-access)
@@ -541,6 +555,7 @@ setup_state_dirs() {
 #MEMORY_LIMIT=8g
 #CPU_LIMIT=8
 #PIDS_LIMIT=512
+#NETWORK_MODE=none
 EOF
     fi
 
@@ -836,6 +851,22 @@ if [ "$HOST_ACCESS" = 1 ]; then
     echo "warning: host access is enabled; OpenCode can reach host services through the container gateway" >&2
 fi
 
+# Egress gating (plan T7): pass --network through to the engine. Default is
+# empty = engine default bridge with unrestricted egress; the launcher does
+# not silently narrow or widen that.
+NETWORK_ARGS=()
+if [ -n "$NETWORK_MODE" ]; then
+    NETWORK_ARGS=(--network="$NETWORK_MODE")
+    case "$NETWORK_MODE" in
+        none)
+            echo "warning: --network=none: the session has no network at all; OpenCode cannot reach LLM providers (offline/local-model use only)" >&2
+            ;;
+        host)
+            echo "warning: --network=host: the session shares the host network namespace; container network isolation is disabled" >&2
+            ;;
+    esac
+fi
+
 # Secrets-permissions guard (plan T15): README requires the store at 700 with
 # 600 files. setup_state_dirs already re-chmods the dir to 700 every launch,
 # so this mainly catches file drift (and a dir chmod that failed).
@@ -890,6 +921,7 @@ engine_status=0
     --pids-limit="${PIDS_LIMIT}" \
     "${ENV_ARGS[@]}" \
     "${HOST_ARGS[@]}" \
+    "${NETWORK_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
     "${MOUNT_ARGS[@]}" \
     --tmpfs /app/.cache:exec,size=2g,mode=1777 \

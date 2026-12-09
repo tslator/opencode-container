@@ -191,6 +191,8 @@ Methodology caveat: plain `opencode run`/`debug` attach to the running backgroun
 
 **T7. Egress options.** Document `--network=none` / custom-network usage; consider a launcher flag for host/LAN blocking; keep honest wording that default = unrestricted egress.
 
+*Done (2026-12-09, bead `-g5d`, code half).* The launcher gained `--network` / `NETWORK_MODE` (full config-tier support) passed through to the engine verbatim: default unset = engine default bridge (unchanged behavior, unrestricted egress); `none` warns that providers/npm/MCP/web-search all stop working; `host` warns that network isolation is disabled; custom names pass through silently (filtered-egress networks are engine-side config — `podman network create --internal` + gateway). Host/LAN blocking is achieved via a custom internal network rather than a bespoke flag, keeping the launcher engine-agnostic. README "Network Egress" rewritten around the flag; SECURITY.md namespace + egress entries updated. Tests: default absence, `none`/`host` warnings, custom passthrough (`test_launcher.sh`), `NETWORK_MODE` tier + CLI override (`test_config.sh`).
+
 #### T7 docs status
 
 Docs half done (docs-only run, no container engine available for integration tests): README.md gained a "Network Egress" subsection (default = unrestricted egress on the engine's default bridge; `--host-access` = host alias, not a firewall; existing escape hatches = engine-level network config, launcher modification, or proxy forwarding; `--network=none` trade-offs). docs/SECURITY.md "Namespace Isolation" network claims were corrected surgically to match. The launcher-flag half (`--network=none` / host-LAN blocking flag) is deferred to a host-pane run; the pilot tracks it.

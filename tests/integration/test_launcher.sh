@@ -89,6 +89,34 @@ grep -F -- '--pids-limit=512' "$TEST_DIR/args_docker"
 grep -Fx -- '--uts=private' "$TEST_DIR/args_docker" && exit 1
 rm "$TEST_DIR/bin/docker"
 
+# egress gating (T7, bead -g5d): no --network by default (engine default);
+# --network passes through verbatim, none/host warn about the trade-off
+grep -F -- '--network' "$TEST_DIR/args" && exit 1
+ARGS_FILE="$TEST_DIR/args_net" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --network none 2>"$TEST_DIR/net_err"
+grep -Fx -- '--network=none' "$TEST_DIR/args_net"
+grep -F "no network at all" "$TEST_DIR/net_err"
+ARGS_FILE="$TEST_DIR/args_net_host" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --network host 2>"$TEST_DIR/net_err_host"
+grep -Fx -- '--network=host' "$TEST_DIR/args_net_host"
+grep -F "shares the host network" "$TEST_DIR/net_err_host"
+ARGS_FILE="$TEST_DIR/args_net_cus" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --network my-egress-net 2>"$TEST_DIR/net_err_cus"
+grep -Fx -- '--network=my-egress-net' "$TEST_DIR/args_net_cus"
+[ ! -s "$TEST_DIR/net_err_cus" ]
+
 # workspace slug uniqueness (T11 audit, bead -598): two workspaces sharing a
 # basename must land in distinct projects/<slug> dirs; when sha1sum yields
 # nothing, the cksum fallback keeps the suffix deterministic.
