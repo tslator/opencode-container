@@ -42,6 +42,29 @@ grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app
 [ -d "$TEST_DIR/home/.opencode-container/projects" ]
 [ -n "$(find "$TEST_DIR/home/.opencode-container/projects" -type d -name state -print -quit)" ]
 
+# resource limits + namespace flags (T6): pids-limit default 512, podman gets
+# --uts=private; docker isolates UTS by default and rejects the value "private"
+grep -F -- '--pids-limit=512' "$TEST_DIR/args"
+grep -Fx -- '--uts=private' "$TEST_DIR/args"
+ARGS_FILE="$TEST_DIR/args_pids" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --pids-limit 256
+grep -F -- '--pids-limit=256' "$TEST_DIR/args_pids"
+cp "$TEST_DIR/bin/podman" "$TEST_DIR/bin/docker"
+ARGS_FILE="$TEST_DIR/args_docker" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+CONTAINER_ENGINE=docker \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container"
+grep -F -- '--pids-limit=512' "$TEST_DIR/args_docker"
+grep -Fx -- '--uts=private' "$TEST_DIR/args_docker" && exit 1
+rm "$TEST_DIR/bin/docker"
+
 # assert_mount_sources FILE — every -v mount source inside ocd_dir must be an
 # allow-listed subpath (config, .config, .opencode, .dolt, projects/<ws>/...).
 # Catches regressions re-exposing secrets, launcher state, or other projects

@@ -46,6 +46,14 @@ grep -F -- '--memory=2g' "$TEST_DIR/a_proj"
 run_launcher "$TEST_DIR/a_cli" "$TEST_DIR/ws" -- --memory 16g
 grep -F -- '--memory=16g' "$TEST_DIR/a_cli"
 
+# --- PIDS_LIMIT tiers (--pids-limit) --------------------------------------------
+printf 'PIDS_LIMIT=300\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_pids" "$TEST_DIR/ws"
+grep -F -- '--pids-limit=300' "$TEST_DIR/a_pids"
+run_launcher "$TEST_DIR/a_pids_cli" "$TEST_DIR/ws" -- --pids-limit 64
+grep -F -- '--pids-limit=64' "$TEST_DIR/a_pids_cli"
+rm "$TEST_DIR/ws/opencode-container.conf"
+
 # --- env tier sits below file tiers --------------------------------------------
 run_launcher "$TEST_DIR/a_env" "$TEST_DIR/ws" MEMORY_LIMIT=6g
 grep -F -- '--memory=2g' "$TEST_DIR/a_env"

@@ -187,6 +187,8 @@ Methodology caveat: plain `opencode run`/`debug` attach to the running backgroun
 
 **T6. Resource controls.** Add `--pids-limit` (suggested default 512, configurable via launcher config tiers) and `--uts=private` (SECURITY.md already claims it) to the launcher; detect silently-ignored limits (rootless podman warns-and-ignores `--memory`/`--cpus` without cgroup v2 + systemd user session — see launcher ponytail comment) with a runtime check/warning; document that disk quotas on bind mounts are engine/host-dependent (recommend separate filesystem/quota for the state dir).
 
+*Done (2026-12-09, bead `-5y4`).* `--pids-limit` added (default 512; full config-tier support via `PIDS_LIMIT`), `--uts=private` passed on podman only (docker rejects the value — its UTS namespace is private by default), and the launcher now warns up front when rootless podman will silently ignore `--memory`/`--cpus`/`--pids-limit` (host lacks the unified cgroup v2 hierarchy). Disk-quota guidance (separate filesystem / XFS project quota / user quota — the engine cannot quota bind mounts) is in SECURITY.md's DoS section, which now reflects the pids cap; README flags/config tables updated. Tests: default + CLI override + config-tier `PIDS_LIMIT` in `test_launcher.sh`/`test_config.sh`, docker-engine absence of `--uts=private`.
+
 **T7. Egress options.** Document `--network=none` / custom-network usage; consider a launcher flag for host/LAN blocking; keep honest wording that default = unrestricted egress.
 
 #### T7 docs status

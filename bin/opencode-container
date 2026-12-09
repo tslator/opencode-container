@@ -16,6 +16,7 @@
 #   --bdui-port N       Override the host port used by --bdui
 #   --memory            Set memory limit (default: 4g, e.g., --memory 8g)
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
+#   --pids-limit        Set process count limit (default: 512, e.g., --pids-limit 1024)
 #   --host-access       Add the engine's host alias so the container can reach host services
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --name S            Herdr workspace label shown in the spaces pane
@@ -71,6 +72,8 @@ Options:
       --bdui-port N    Override the host port used by --bdui
       --memory SIZE    Set memory limit (default: 4g, e.g., --memory 8g)
       --cpus N         Set CPU count (default: 4, e.g., --cpus 8)
+      --pids-limit N   Set process count limit (default: 512, bounds fork
+                       bombs; e.g., --pids-limit 1024)
       --host-access    Add the engine's host alias so the container can reach host services
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
@@ -113,12 +116,14 @@ Configuration:
                                        "orchestrator")
     MEMORY_LIMIT=8g                  --memory 8g
     CPU_LIMIT=8                      --cpus 8
+    PIDS_LIMIT=512                   --pids-limit 512
 
 Environment:
   CONTAINER_ENGINE           podman or docker (auto-detected if unset)
   OPENCODE_WORKSPACE         workspace directory (default: current directory)
   MEMORY_LIMIT               default for --memory
   CPU_LIMIT                  default for --cpus
+  PIDS_LIMIT                 default for --pids-limit
   OPENCODE_CONTAINER_CONFIG  path to the user default config file
   OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
   OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
@@ -202,10 +207,11 @@ opt_meta() {
         agent_name)   echo "AGENT_NAME:OPENCODE_CONTAINER_AGENT_NAME" ;;
         memory)       echo "MEMORY_LIMIT:MEMORY_LIMIT" ;;
         cpus)         echo "CPU_LIMIT:CPU_LIMIT" ;;
+        pids)         echo "PIDS_LIMIT:PIDS_LIMIT" ;;
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -223,6 +229,7 @@ opt_for_key() {
         OPENCODE_CONTAINER_AGENT_NAME)  echo agent_name ;;
         MEMORY_LIMIT)                   echo memory ;;
         CPU_LIMIT)                      echo cpus ;;
+        PIDS_LIMIT)                     echo pids ;;
         *) echo "warning: $1: unknown key: $2" >&2 ;;
     esac
 }
@@ -276,7 +283,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""
+TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -317,6 +324,11 @@ while [[ $# -gt 0 ]]; do
         --cpus)
             [ "$#" -ge 2 ] || { echo "error: --cpus requires a value" >&2; exit 2; }
             opt_set cpus CPU_LIMIT "$2" cli 4
+            shift 2
+            ;;
+        --pids-limit)
+            [ "$#" -ge 2 ] || { echo "error: --pids-limit requires a value" >&2; exit 2; }
+            opt_set pids PIDS_LIMIT "$2" cli 4
             shift 2
             ;;
         --host-access)
@@ -380,6 +392,7 @@ apply_env_tier
 # Built-in defaults for options no tier set.
 MEMORY_LIMIT="${MEMORY_LIMIT:-4g}"
 CPU_LIMIT="${CPU_LIMIT:-4}"
+PIDS_LIMIT="${PIDS_LIMIT:-512}"
 HERDR_OPTIN="${HERDR_OPTIN:-0}"
 BEADS_OPTIN="${BEADS_OPTIN:-0}"
 BDUI_OPTIN="${BDUI_OPTIN:-0}"
@@ -527,6 +540,7 @@ setup_state_dirs() {
 #OPENCODE_CONTAINER_AGENT_NAME=orchestrator
 #MEMORY_LIMIT=8g
 #CPU_LIMIT=8
+#PIDS_LIMIT=512
 EOF
     fi
 
@@ -822,6 +836,22 @@ if [ "$HOST_ACCESS" = 1 ]; then
     echo "warning: host access is enabled; OpenCode can reach host services through the container gateway" >&2
 fi
 
+# Resource-limit enforcement check: rootless podman warns-and-ignores
+# --memory/--cpus/--pids-limit when the host lacks the unified cgroup v2
+# hierarchy (no systemd-managed cgroup for the user session). Warn instead of
+# pretending the caps apply. docker enforces these on cgroup v1 too, so it is
+# not flagged.
+if [ "$ENGINE" = podman ] && [ ! -f /sys/fs/cgroup/cgroup.controllers ]; then
+    echo "warning: host is not running cgroup v2 (unified); rootless podman will ignore --memory/--cpus/--pids-limit" >&2
+fi
+
+# --uts=private is podman syntax; docker isolates the UTS namespace by default
+# and only accepts --uts=host to opt out, so pass it on podman only.
+UTS_ARGS=()
+if [ "$ENGINE" = podman ]; then
+    UTS_ARGS=(--uts=private)
+fi
+
 # Narrow mounts (docs/plan-security-hardening.md T4): only these host paths
 # are visible in the container, each at its exact target — never the whole
 # ocd_dir. Everything else under ~/.opencode-container (launcher.conf,
@@ -830,10 +860,10 @@ fi
 # HOME dotdirs that would otherwise lose writability on the read-only rootfs
 # get tmpfs (rebuildable caches) or explicit host mounts (persistent config).
 # Order matters: parent tmpfs/mounts before mounts nested inside them.
-# ponytail: --memory/--cpus need cgroup v2 + systemd user session, else rootless podman warns and ignores them
 engine_status=0
 "$ENGINE" run --rm $RUN_FLAGS \
     "${USERNS_ARGS[@]}" \
+    "${UTS_ARGS[@]}" \
     --pid=private \
     --ipc=private \
     --workdir /workspace \
@@ -843,6 +873,7 @@ engine_status=0
     --security-opt=no-new-privileges \
     --memory="${MEMORY_LIMIT}" \
     --cpus="${CPU_LIMIT}" \
+    --pids-limit="${PIDS_LIMIT}" \
     "${ENV_ARGS[@]}" \
     "${HOST_ARGS[@]}" \
     "${PORT_ARGS[@]}" \

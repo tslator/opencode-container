@@ -126,7 +126,7 @@ your project (see "Workspace Recoverability Precondition" in §3).
 - `--pid=private`: PID namespace isolated (cannot see/kill host processes)
 - `--ipc=private`: IPC namespace isolated (cannot access host message queues/shared memory)
 - `--userns=keep-id` **on podman only** (rootless): the container UID maps to your host UID; on docker, user remapping depends on the daemon's configuration (rootless docker or `--userns-remap`), not on the launcher
-- No `--uts` flag is passed; the hostname namespace is engine-default
+- `--uts=private` **on podman only** (docker isolates the UTS namespace by default and only accepts `--uts=host` to opt out): the container hostname is sandboxed
 - Network namespace isolated by the engine (the launcher passes no `--network` flag, so the engine's default bridge applies). Egress to the internet is **unrestricted by default**; host/LAN reachability is engine- and host-firewall-dependent. `--host-access` only adds a host alias (`host.docker.internal` / `host.containers.internal`) — it is not a firewall.
 
 **Result:** ✓ Processes and IPC are isolated; the network namespace is isolated too, but default egress to the internet is unrestricted (see README "Network Egress")
@@ -150,20 +150,19 @@ your project (see "Workspace Recoverability Precondition" in §3).
 
 ---
 
-### ⚠️ Denial of Service (Memory/CPU) — Partial
+### ⚠️ Denial of Service (Memory/CPU/PIDs) — Partial
 
-**Threat:** OpenCode consumes all host memory or CPU, starving other processes.
+**Threat:** OpenCode consumes all host memory or CPU, forks unboundedly, or fills the host disk.
 
 **Mitigation:**
 - `--memory=LIMIT` enforces a memory cap (launcher default **4g**)
-- `--cpus=LIMIT` enforces a CPU cap (launcher default **4**; requires cgroup v2 + systemd user session, else rootless podman warns and ignores them)
+- `--cpus=LIMIT` enforces a CPU cap (launcher default **4**; requires cgroup v2 + systemd user session, else rootless podman warns and ignores them — the launcher detects and warns)
+- `--pids-limit=LIMIT` caps the process count (launcher default **512**), bounding fork bombs
 - tmpfs mounts (`/tmp` 512m, `/app/.cache` 2g, etc.) are size-capped
 
-**Result:** ⚠️ Memory and CPU exhaustion is bounded; **disk and process-count exhaustion is not**:
-- No `--pids-limit` — a fork bomb is only bounded by host policy
-- No disk quota on the rw bind mounts — writes to `/workspace` or `/app/.local/*` consume host disk without limit
+**Result:** ⚠️ Memory, CPU, and process-count exhaustion is bounded; **disk exhaustion is not**: there is no quota on the rw bind mounts — writes to `/workspace` or `/app/.local/*` consume host disk without limit.
 
-**Residual Risk:** Moderate on shared or disk-constrained hosts (tracked as bead `-5y4`).
+**Residual Risk:** Moderate on shared or disk-constrained hosts. To bound disk use, host-side options: put `~/.opencode-container` (and the workspace) on a separate filesystem with a quota, use an XFS project quota, or rely on the user's disk group quota. The engine itself does not quota bind mounts.
 
 ---
 
