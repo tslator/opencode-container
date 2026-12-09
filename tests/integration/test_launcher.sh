@@ -42,6 +42,30 @@ grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app
 [ -d "$TEST_DIR/home/.opencode-container/projects" ]
 [ -n "$(find "$TEST_DIR/home/.opencode-container/projects" -type d -name state -print -quit)" ]
 
+# secrets-permissions guard (T15): loose file modes warn; the dir is
+# auto-enforced to 700 by setup_state_dirs; tight modes stay silent
+mkdir -p "$TEST_DIR/home7/.opencode-container-secrets"
+printf 'k' > "$TEST_DIR/home7/.opencode-container-secrets/anthropic_api_key"
+chmod 755 "$TEST_DIR/home7/.opencode-container-secrets"
+chmod 644 "$TEST_DIR/home7/.opencode-container-secrets/anthropic_api_key"
+ARGS_FILE="$TEST_DIR/args_perm" \
+HOME="$TEST_DIR/home7" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" 2>"$TEST_DIR/perm_err"
+grep -F "group/world-readable" "$TEST_DIR/perm_err"
+grep -F "anthropic_api_key" "$TEST_DIR/perm_err"
+[ "$(stat -c '%a' "$TEST_DIR/home7/.opencode-container-secrets")" = 700 ]
+chmod 600 "$TEST_DIR/home7/.opencode-container-secrets/anthropic_api_key"
+ARGS_FILE="$TEST_DIR/args_perm2" \
+HOME="$TEST_DIR/home7" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" 2>"$TEST_DIR/perm_err2"
+[ ! -s "$TEST_DIR/perm_err2" ]
+
 # resource limits + namespace flags (T6): pids-limit default 512, podman gets
 # --uts=private; docker isolates UTS by default and rejects the value "private"
 grep -F -- '--pids-limit=512' "$TEST_DIR/args"

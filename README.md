@@ -254,7 +254,7 @@ API keys live as plain files on the host and are loaded at container start — t
 
 ### How It Works
 
-1. Set up one file per key as shown in [Quick Start](#quick-start) (`~/.opencode-container-secrets/`, directory `700`, files `600`).
+1. Set up one file per key as shown in [Quick Start](#quick-start) (`~/.opencode-container-secrets/`, directory `700`, files `600`). The launcher re-enforces the `700` directory mode on every run and warns (without rewriting) about any secret file that is group- or world-readable.
 2. The runtime bootstrap (`bootstrap.py`) reads only supported secret filenames
    from `/run/secrets` and exports them as environment variables.
    Unsupported files are ignored. Filenames are uppercased; dashes and dots

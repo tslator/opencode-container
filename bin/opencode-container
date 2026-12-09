@@ -836,6 +836,20 @@ if [ "$HOST_ACCESS" = 1 ]; then
     echo "warning: host access is enabled; OpenCode can reach host services through the container gateway" >&2
 fi
 
+# Secrets-permissions guard (plan T15): README requires the store at 700 with
+# 600 files. setup_state_dirs already re-chmods the dir to 700 every launch,
+# so this mainly catches file drift (and a dir chmod that failed).
+if [ -d "$secrets_dir" ]; then
+    if [ -n "$(find "$secrets_dir" -maxdepth 0 -perm /077 2>/dev/null)" ]; then
+        echo "warning: $secrets_dir is not mode 700 (run: chmod 700 $secrets_dir)" >&2
+    fi
+    loose_secrets="$(find "$secrets_dir" -maxdepth 1 -type f -perm /044 2>/dev/null)"
+    if [ -n "$loose_secrets" ]; then
+        echo "warning: secret files are group/world-readable (run: chmod 600 $secrets_dir/*):" >&2
+        printf '%s\n' "$loose_secrets" >&2
+    fi
+fi
+
 # Resource-limit enforcement check: rootless podman warns-and-ignores
 # --memory/--cpus/--pids-limit when the host lacks the unified cgroup v2
 # hierarchy (no systemd-managed cgroup for the user session). Warn instead of

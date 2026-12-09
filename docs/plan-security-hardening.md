@@ -241,6 +241,8 @@ Extra edge coverage found beyond the old checklist (not requested, but shows the
 
 **T15. Secrets-permissions guard.** *(P2 hardening, not docs)* Launcher warns (existing warning style) when the secrets dir isn't `700` or secret files are group/world-readable — README already requires these modes but nothing checks them.
 
+*Done (2026-12-09, bead `-a95`).* Before each launch the launcher warns (stderr, existing style) listing any secret file with group/other bits set (`chmod 600` hint included); the store dir itself is already re-chmod'd to 700 by `setup_state_dirs` every launch, with a warning as fallback if that ever fails (e.g. not owner). Covered by `tests/integration/test_launcher.sh` (loose-file warning, dir auto-enforce, silent when tight).
+
 ---
 
 ## 3. Ordering & effort
