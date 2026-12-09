@@ -1,3 +1,5 @@
+> **ARCHIVED — 2026-12-09.** This plan is retired. Items 1.1–1.3, 2.1–2.2 and 3.1–3.3 are implemented (evidence in `docs/plan-security-hardening.md` §1.1); item 2.3 (edge-case tests) was audited — results in `docs/plan-security-hardening.md`, "T11 retirement + 2.3 coverage audit". **Successor plan: [`docs/plan-security-hardening.md`](plan-security-hardening.md).** Content below is kept intact for history; do not track new work here.
+
 # Security & Improvements Implementation Plan
 
 **Date:** 2026-11-30  
