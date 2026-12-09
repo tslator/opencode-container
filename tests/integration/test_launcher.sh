@@ -410,4 +410,74 @@ OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
   "$ROOT_DIR/bin/opencode-container" init >/dev/null
 grep -F '"user":true' "$TEST_DIR/home3/.opencode-container/config/opencode.json"
 
+# --- one-time host-layout migration (bead -6st, plan T13) ----------------------
+# legacy secrets/ and bin/ inside ocd_dir move out; persisted V1 config gains
+# the V2 permissions rules with user blocks preserved; re-runs are no-ops.
+LEG="$TEST_DIR/home4/.opencode-container"
+mkdir -p "$LEG/secrets" "$LEG/bin" "$LEG/config"
+printf 'legacy-key' > "$LEG/secrets/anthropic_api_key"
+printf 'legacy-token\n' > "$LEG/secrets/github_token"
+printf '#!/bin/sh\n' > "$LEG/bin/herdr"
+cat > "$LEG/config/opencode.json" <<'EOF'
+{
+  "permission": "allow",
+  "providers": { "foo": { "options": { "baseURL": "https://example.test" } } }
+}
+EOF
+HOME="$TEST_DIR/home4" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+  "$ROOT_DIR/bin/opencode-container" init >/dev/null
+[ "$(cat "$TEST_DIR/home4/.opencode-container-secrets/anthropic_api_key")" = legacy-key ]
+[ -f "$TEST_DIR/home4/.opencode-container-secrets/github_token" ]
+[ ! -e "$LEG/secrets" ]
+[ -f "$TEST_DIR/home4/.opencode-container-dev/bin/herdr" ]
+[ ! -e "$LEG/bin" ]
+python3 - "$LEG/config/opencode.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+assert "permission" not in cfg, "legacy key still present"
+assert cfg["providers"]["foo"]["options"]["baseURL"] == "https://example.test"
+rules = cfg["permissions"]
+assert rules[0] == {"action": "*", "resource": "*", "effect": "allow"}
+assert len(rules) == 9
+assert list(cfg).index("permissions") == 0  # replaced "permission" in place
+PY
+[ -f "$LEG/config/opencode.json.bak" ]
+grep -F '"permission": "allow"' "$LEG/config/opencode.json.bak"
+# idempotent: second init leaves everything as-is
+before="$(sha256sum "$LEG/config/opencode.json" | cut -d' ' -f1)"
+HOME="$TEST_DIR/home4" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+  "$ROOT_DIR/bin/opencode-container" init >/dev/null
+[ "$(sha256sum "$LEG/config/opencode.json" | cut -d' ' -f1)" = "$before" ]
+[ ! -e "$LEG/secrets" ] && [ ! -e "$LEG/bin" ]
+
+# destination wins on conflict; the losing legacy file is left for review
+CONF="$TEST_DIR/home5/.opencode-container"
+mkdir -p "$CONF/secrets" "$TEST_DIR/home5/.opencode-container-secrets"
+printf 'new' > "$TEST_DIR/home5/.opencode-container-secrets/anthropic_api_key"
+printf 'old' > "$CONF/secrets/anthropic_api_key"
+printf 'extra\n' > "$CONF/secrets/openai_api_key"
+HOME="$TEST_DIR/home5" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+  "$ROOT_DIR/bin/opencode-container" init >/dev/null 2>&1
+[ "$(cat "$TEST_DIR/home5/.opencode-container-secrets/anthropic_api_key")" = new ]
+[ "$(cat "$TEST_DIR/home5/.opencode-container-secrets/openai_api_key")" = extra ]
+[ -f "$CONF/secrets/anthropic_api_key" ]
+[ ! -e "$CONF/secrets/openai_api_key" ]
+
+# a custom V1 permission value is NOT auto-migrated
+ASK="$TEST_DIR/home6/.opencode-container"
+mkdir -p "$ASK/config"
+echo '{"permission": "ask"}' > "$ASK/config/opencode.json"
+HOME="$TEST_DIR/home6" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+  "$ROOT_DIR/bin/opencode-container" init >/dev/null 2>&1
+grep -F '"permission": "ask"' "$ASK/config/opencode.json"
+[ ! -f "$ASK/config/opencode.json.bak" ]
+
 echo "launcher mount and environment checks passed"

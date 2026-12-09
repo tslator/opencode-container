@@ -402,6 +402,93 @@ repo_dir="${OPENCODE_CONTAINER_REPO:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 # Create the host state dir and seed defaults. With force=1, repo config files
 # overwrite existing ones (-u/--update-config); otherwise only missing files
 # are copied. Shared by normal launches and the `init` subcommand.
+# One-time host-layout migration helpers (plan T13, bead -6st). The secrets
+# store and dev-override bin dir moved outside ocd_dir (T4) so no session
+# mount can reach them; existing installs are relocated here, idempotently.
+# Merge-move file by file: an existing destination file wins and its legacy
+# counterpart is left in place for manual reconciliation; the old dir is
+# removed once empty.
+migrate_legacy_dir() {
+    local src="$1" dest="$2" label="$3" f moved=0
+    [ -d "$src" ] || return 0
+    for f in "$src"/* "$src"/.[!.]*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        if [ -e "$dest/$(basename "$f")" ]; then
+            echo "warning: $(basename "$dest")/$(basename "$f") already exists; legacy copy left at $f" >&2
+        else
+            mkdir -p "$dest"
+            mv "$f" "$dest/"
+            moved=1
+        fi
+    done
+    [ "$moved" = 1 ] && echo "migrated legacy $label to $dest" >&2
+    rmdir "$src" 2>/dev/null || true
+    return 0
+}
+
+# One-time upgrade of a persisted config/opencode.json from the V1 string
+# "permission" key to the V2 "permissions" rule array (plan T5 target set).
+# Only files still carrying the legacy key with value "allow" (the value every
+# repo version seeded) are touched; every other key (providers, mcp, user
+# additions) is preserved verbatim and the original is kept as .bak. Needs
+# host python3; without it the user gets a warning and can use -u instead.
+migrate_config_permissions() {
+    local cfg="$ocd_dir/config/opencode.json"
+    [ -f "$cfg" ] || return 0
+    grep -q '"permission"[[:space:]]*:' "$cfg" || return 0
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "warning: python3 not found; not migrating $cfg to V2 permissions (re-run with python3 available, or use -u to take the repo config)" >&2
+        return 0
+    fi
+    python3 - "$cfg" <<'PY'
+import json, os, shutil, sys
+
+path = sys.argv[1]
+try:
+    with open(path) as fh:
+        cfg = json.load(fh)
+except (OSError, ValueError) as exc:
+    print(f"warning: cannot parse {path}; V2 permissions migration skipped ({exc})",
+          file=sys.stderr)
+    sys.exit(0)
+if cfg.get("permission") != "allow":
+    print(f"warning: {path} has a custom 'permission' value; leaving it unchanged "
+          "(see docs/plan-security-hardening.md T5 for the V2 rule set)",
+          file=sys.stderr)
+    sys.exit(0)
+rules = [
+    {"action": "*", "resource": "*", "effect": "allow"},
+    {"action": "read", "resource": "*.env", "effect": "ask"},
+    {"action": "read", "resource": "*.env.*", "effect": "ask"},
+    {"action": "read", "resource": "*.env.example", "effect": "allow"},
+    {"action": "context7_*", "resource": "*", "effect": "ask"},
+    {"action": "opencode_list_mcp_resources", "resource": "*", "effect": "ask"},
+    {"action": "opencode_read_mcp_resource", "resource": "*", "effect": "ask"},
+    {"action": "browser", "resource": "*", "effect": "deny"},
+    {"action": "skill", "resource": "browser", "effect": "deny"},
+]
+# Replace the legacy key in place so the rest of the file keeps its order.
+new = {}
+for k, v in cfg.items():
+    if k == "permission":
+        if "permissions" not in cfg:
+            new["permissions"] = rules
+        continue
+    new[k] = v
+bak = path + ".bak"
+if not os.path.exists(bak):
+    shutil.copy2(path, bak)
+tmp = path + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(new, fh, indent=2)
+    fh.write("\n")
+os.replace(tmp, path)
+print(f"migrated {path} to V2 permissions rules (original kept at {bak})",
+      file=sys.stderr)
+PY
+    return 0
+}
+
 setup_state_dirs() {
     local force="${1:-0}"
     # One-time migration from the pre-rename docker-only state dir
@@ -418,6 +505,10 @@ setup_state_dirs() {
     # Key store lives outside ocd_dir so it is invisible to session mounts.
     mkdir -p "$secrets_dir"
     chmod 700 "$secrets_dir"
+    # Relocate pre-T4 layout leftovers (no-ops once migrated).
+    migrate_legacy_dir "$ocd_dir/secrets" "$secrets_dir" "secrets store"
+    migrate_legacy_dir "$ocd_dir/bin" "$dev_dir/bin" "dev-override bin dir"
+    migrate_config_permissions
 
     # Seed a commented launcher.conf example (never overwrite user edits).
     if [ ! -f "$ocd_dir/launcher.conf" ]; then
