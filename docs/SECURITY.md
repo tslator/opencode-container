@@ -75,10 +75,10 @@ This document explains **what is protected, what is not, and how to deploy safel
 - `--pid=private`: PID namespace isolated (cannot see/kill host processes)
 - `--ipc=private`: IPC namespace isolated (cannot access host message queues/shared memory)
 - `--uts=private`: UTS namespace isolated (hostname is sandboxed)
-- `--network=bridge`: Network namespace isolated (host services unreachable except via gateway)
+- Network namespace isolated by the engine (the launcher passes no `--network` flag, so the engine's default bridge applies). Egress to the internet is **unrestricted by default**; host/LAN reachability is engine- and host-firewall-dependent. `--host-access` only adds a host alias (`host.docker.internal` / `host.containers.internal`) — it is not a firewall.
 - `--userns-remap`: User namespace remapping (UID 0 in container is UID 1000+ on host)
 
-**Result:** ✓ Processes, IPC, and networking are fully isolated
+**Result:** ✓ Processes and IPC are isolated; the network namespace is isolated too, but default egress to the internet is unrestricted (see README "Network Egress")
 
 **Residual Risk:** Low; relies on container engine not having namespace bugs.
 
@@ -232,6 +232,21 @@ This document explains **what is protected, what is not, and how to deploy safel
 **Container Restart Loops**
 - If the container crashes repeatedly, do not auto-restart without investigation
 - Could hide privilege escalation attempts
+
+---
+
+### ⚠️ Workspace Recoverability Precondition (Blanket-Approval Mode)
+
+The shipped config uses blanket tool approval (`"permission": "allow"`, migrated to an allow-all permissions base), so the agent modifies or deletes workspace files **without prompting**. A model mistake or a prompt-injection attack then becomes silent data loss. Path-scoped permission rules are UX guardrails, not a security boundary — the shell tool bypasses them (confirmed in `docs/plan-security-hardening.md` T14 findings).
+
+Note also that the agent's writes land on **real host paths**: `/workspace` is a bind mount of your project directory, so destructive actions are host-destructive, not sandbox-confined.
+
+**Precondition:** run blanket-approval mode only against
+
+- **(a)** a disposable working copy the agent may trash (a `git clone` or worktree), or
+- **(b)** a workspace with independent recovery: committed **and pushed** git history, or host snapshots/backups of the workspace.
+
+Local-only git history does **not** protect uncommitted work or un-pushed commits from deletion.
 
 ---
 
