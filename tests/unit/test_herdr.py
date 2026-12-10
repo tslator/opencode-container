@@ -247,8 +247,69 @@ def test_herdr_config_survives_ephemeral_state(
         get_terminal_size=lambda: terminal_size,
     )
     copied = tmp_path / "tmp" / "herdr-config" / "herdr" / "config.toml"
-    assert copied.read_text(encoding="utf-8") == "[ui]\ntheme = \"dark\"\n"
+    assert copied.read_text(encoding="utf-8") == (
+        "onboarding = false\n[ui]\ntheme = \"dark\"\n"
+    )
     assert (persisted / "config.toml").is_file()
+
+
+def test_herdr_onboarding_disabled_by_default(
+    tmp_path: Path,
+    fake_result_factory: Callable[..., Any],
+    terminal_size: os.terminal_size,
+) -> None:
+    """No persisted config: the ephemeral config.toml gets onboarding = false
+    so herdr skips the first-run onboarding and integrations dialogs."""
+    environ = {
+        "OPENCODE_CONTAINER_HERDR": "1",
+        "TMPDIR": str(tmp_path / "tmp"),
+        "XDG_CONFIG_HOME": str(tmp_path / "persisted"),
+    }
+    (tmp_path / "tmp").mkdir()
+    bootstrap.start_herdr(
+        [],
+        environ,
+        run=lambda cmd, **kwargs: fake_result_factory(stdout="status: running\n"),
+        popen=lambda cmd, **kwargs: None,
+        sleep=lambda _seconds: None,
+        which=lambda name: "/usr/local/bin/herdr",
+        execvp=lambda program, command: None,
+        workspace=tmp_path,
+        get_terminal_size=lambda: terminal_size,
+    )
+    copied = tmp_path / "tmp" / "herdr-config" / "herdr" / "config.toml"
+    assert copied.read_text(encoding="utf-8") == "onboarding = false\n"
+
+
+def test_herdr_onboarding_user_setting_preserved(
+    tmp_path: Path,
+    fake_result_factory: Callable[..., Any],
+    terminal_size: os.terminal_size,
+) -> None:
+    """An explicit top-level onboarding key in the persisted config wins."""
+    persisted = tmp_path / "persisted" / "herdr"
+    persisted.mkdir(parents=True)
+    original = 'onboarding = true\n[ui]\ntheme = "dark"\n'
+    (persisted / "config.toml").write_text(original, encoding="utf-8")
+    environ = {
+        "OPENCODE_CONTAINER_HERDR": "1",
+        "TMPDIR": str(tmp_path / "tmp"),
+        "XDG_CONFIG_HOME": str(tmp_path / "persisted"),
+    }
+    (tmp_path / "tmp").mkdir()
+    bootstrap.start_herdr(
+        [],
+        environ,
+        run=lambda cmd, **kwargs: fake_result_factory(stdout="status: running\n"),
+        popen=lambda cmd, **kwargs: None,
+        sleep=lambda _seconds: None,
+        which=lambda name: "/usr/local/bin/herdr",
+        execvp=lambda program, command: None,
+        workspace=tmp_path,
+        get_terminal_size=lambda: terminal_size,
+    )
+    copied = tmp_path / "tmp" / "herdr-config" / "herdr" / "config.toml"
+    assert copied.read_text(encoding="utf-8") == original
 
 
 def test_herdr_falls_back_on_failure(

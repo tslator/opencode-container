@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -43,6 +44,36 @@ HERDR_STATUS_RUNNING = "status: running"
 # (OPENCODE_CONTAINER_AGENT_NAME overrides).
 HERDR_DEFAULT_WS_LABEL = "workspace"
 HERDR_DEFAULT_AGENT_NAME = "orchestrator"
+# Top-level TOML key herdr checks to decide whether to show its first-run
+# onboarding screen (then the settings integrations prompt).
+HERDR_ONBOARDING_KEY = re.compile(r"^onboarding\s*=")
+
+
+def disable_herdr_onboarding(config_path: Path) -> None:
+    """Default herdr's first-run dialogs off in the ephemeral config.
+
+    herdr shows the onboarding screen and integrations prompt whenever the
+    top-level `onboarding` key is missing or true, and stores the dismissal
+    in config.toml. The container's herdr config lives under ephemeral /tmp
+    (only the user's persisted file is copied forward), so that dismissal is
+    lost on every launch. Prepend `onboarding = false` unless the user
+    already set the key at top level; top-level keys must precede any
+    [table], so prepending is always valid TOML.
+    """
+    try:
+        text = config_path.read_text(encoding="utf-8") if config_path.is_file() else ""
+    except OSError:
+        return
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            break  # first table reached: no top-level onboarding key above it
+        if HERDR_ONBOARDING_KEY.match(stripped):
+            return
+    try:
+        config_path.write_text(f"onboarding = false\n{text}", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def audit_log(event: str, **kwargs: object) -> None:
@@ -270,6 +301,7 @@ def start_herdr(
         )
         if persisted_config.is_file():
             shutil.copy(persisted_config, herdr_home / "herdr" / "config.toml")
+        disable_herdr_onboarding(herdr_home / "herdr" / "config.toml")
         environ["XDG_CONFIG_HOME"] = str(herdr_home)
 
         # The herdr CLI never auto-starts the server; run it headless in a
