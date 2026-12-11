@@ -150,6 +150,7 @@ cmd_test() {
         uv run pytest
         bash tests/integration/test_launcher.sh
         bash tests/integration/test_config.sh
+        bash tests/integration/test_git_credential.sh
         bash tests/integration/test_collect_runtime_deps.sh
         if [ "$run_e2e" -eq 1 ]; then
             bash tests/e2e/test_commands_e2e.sh

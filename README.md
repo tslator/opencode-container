@@ -118,6 +118,7 @@ Recognized keys (identical to the environment variable names):
 | `PIDS_LIMIT=512` | `--pids-limit 512` |
 | `NETWORK_MODE=none` | `--network none` |
 | `SECRETS_ONLY=a,b` | `--secret a --secret b` |
+| `GITHUB_CREDENTIAL_HOST=ghe.example.com` | — (host the git credential helper serves the GitHub PAT for; default `github.com`) |
 
 Example `~/.opencode-container/launcher.conf`:
 
@@ -276,6 +277,7 @@ API keys live as plain files on the host and are loaded at container start — t
 | `google_application_credentials` | `GOOGLE_APPLICATION_CREDENTIALS` | Vertex AI |
 | `aws_access_key_id` | `AWS_ACCESS_KEY_ID` | AWS Bedrock |
 | `aws_secret_access_key` | `AWS_SECRET_ACCESS_KEY` | AWS Bedrock |
+| `github_token` | `GITHUB_TOKEN` | GitHub — git push/fetch and API use (see [Git / GitHub Auth](#git--github-auth)) |
 
 **Note:** the launcher mounts these files read-only at `/run/secrets`; the
 bootstrap loads supported secrets directly into the OpenCode process
@@ -344,6 +346,49 @@ What you can do today, with the mechanisms that actually exist:
 
     Use this when `--secret` is not enough — e.g. you also want separate
     session history and config, not just a filtered key view.
+
+### Git / GitHub Auth
+
+The image ships `git` (and `lazygit`) but **no SSH client and no `gh`**, and
+the runtime rootfs is read-only with no TTY for interactive prompts — so
+HTTPS + a personal access token (PAT) is the only supported git auth path.
+The container bridges a stored PAT into git automatically:
+
+1. Store the PAT once on the host (same store as provider keys):
+
+   ```bash
+   echo "ghp_..." > ~/.opencode-container-secrets/github_token
+   chmod 600 ~/.opencode-container-secrets/github_token
+   ```
+
+2. Launch normally. Two consumers pick the token up inside the session:
+   - **git itself:** the image bakes a system `/etc/gitconfig` whose
+     `credential.helper` (`/usr/local/bin/git-credential-opencode`) answers
+     git's HTTPS credential requests for `github.com` with
+     `x-access-token` / the token — no per-repo config, no token in the
+     remote URL, nothing in shell history. `git push`/`fetch`/`pull` and
+     lazygit pushes work out of the box.
+   - **Everything else:** the bootstrap exports the file as `GITHUB_TOKEN`
+     in the session environment for non-git uses (curl against the API,
+     scripts).
+
+If you use GitHub Enterprise, point the helper at your hostname with the
+`GITHUB_CREDENTIAL_HOST` config key or env var; the helper then serves the
+token only for that host instead of `github.com`:
+
+```bash
+echo "GITHUB_CREDENTIAL_HOST=ghe.example.com" >> ~/.opencode-container/launcher.conf
+```
+
+Interaction with [Credential Minimization](#credential-minimization): the
+helper reads `/run/secrets/github_token`, so a `--secret` run that omits
+`github_token` leaves git unauthenticated (pushes fail exactly as before
+the bridge existed). Stage it explicitly when the session should push:
+`bin/opencode-container --secret anthropic_api_key --secret github_token`.
+
+The token is reachable by anything running inside the session (git helpers
+are ordinary subprocesses, and the staged file is session-readable) — treat
+it like every other stored secret and use a narrow-scope, revocable PAT.
 
 ## Data Persistence & Configuration
 

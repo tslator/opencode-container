@@ -68,6 +68,14 @@ run_launcher "$TEST_DIR/a_sec" "$TEST_DIR/ws"
 grep -F -- ':/run/secrets:ro,Z' "$TEST_DIR/a_sec"
 grep -F -- "$TEST_DIR/home/.opencode-container-secrets:/run/secrets:ro,Z" "$TEST_DIR/a_sec" && exit 1
 
+# --- GITHUB_CREDENTIAL_HOST tier --------------------------------------------------
+# forwarded to the container only when set
+run_launcher "$TEST_DIR/a_ghhost_none" "$TEST_DIR/ws"
+grep -F -- 'GITHUB_CREDENTIAL_HOST' "$TEST_DIR/a_ghhost_none" && exit 1
+printf 'MEMORY_LIMIT=2g\nGITHUB_CREDENTIAL_HOST=ghe.example.com\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_ghhost" "$TEST_DIR/ws"
+grep -Fx -- 'GITHUB_CREDENTIAL_HOST=ghe.example.com' "$TEST_DIR/a_ghhost"
+
 # --- env tier sits below file tiers --------------------------------------------
 run_launcher "$TEST_DIR/a_env" "$TEST_DIR/ws" MEMORY_LIMIT=6g
 grep -F -- '--memory=2g' "$TEST_DIR/a_env"

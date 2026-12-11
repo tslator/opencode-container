@@ -7,7 +7,10 @@
 # in a real container and asserts from INSIDE the session:
 #   (a) default run: the whole store is mounted at /run/secrets,
 #   (b) --secret run: only the named file is staged; other stored keys absent,
-#   (c) staged content is intact and /run/secrets stays read-only.
+#   (c) staged content is intact and /run/secrets stays read-only,
+#   (d) the image's git credential bridge (system /etc/gitconfig +
+#       git-credential-opencode) serves the staged github_token to
+#       `git credential fill`, and stays silent when it is not staged.
 #
 # Requires the built image (bin/oc-dev build) and, for podman, save/load to make
 # the image visible in the throwaway HOME's rootless storage.
@@ -71,12 +74,14 @@ chmod +x "$TEST_DIR/bin/podman"
 
 capture() { # capture ARGS_FILE_NAME [launcher args...]
     local args_file="$TEST_DIR/$1"; shift
+    # Per-capture snapshot dir: later captures must not clobber the staged
+    # content an earlier capture's replay (probe/git_probe) still reads.
     ARGS_FILE="$args_file" \
     HOME="$FAKE_HOME" \
     PATH="$TEST_DIR/bin:$PATH" \
     OPENCODE_CONTAINER_REPO="$ROOT_DIR" \
     OPENCODE_WORKSPACE="$PROJ" \
-    STAGE_SNAP="$TEST_DIR/snap" \
+    STAGE_SNAP="$TEST_DIR/snap_$(basename "$args_file")" \
       "$ROOT_DIR/bin/opencode-container" "$@"
 }
 
@@ -152,5 +157,44 @@ echo "PASS: default run stages the whole store"
 capture args_subset --secret anthropic_api_key
 probe "$TEST_DIR/args_subset" anthropic_api_key
 echo "PASS: --secret stages only the named key"
+
+# --- (d) git credential bridge ---------------------------------------------------
+# The image must ship the helper and a system gitconfig wiring it up.
+HOME="$FAKE_HOME" "$ENGINE" run --rm --entrypoint /usr/bin/sh "$IMAGE" -c \
+    'test -x /usr/local/bin/git-credential-opencode \
+     && grep -q git-credential-opencode /etc/gitconfig'
+echo "PASS: image ships git credential helper + system gitconfig"
+
+# git_probe ARGS_FILE — replay the captured mounts and ask git for GitHub
+# credentials the way a push would (GIT_TERMINAL_PROMPT=0 so a broken bridge
+# errors instead of hanging on a prompt).
+git_probe() {
+    local args_file="$1"
+    extract_mounts "$args_file" "$TEST_DIR/mounts.txt"
+    mapfile -t MOUNT_FLAGS < "$TEST_DIR/mounts.txt"
+    HOME="$FAKE_HOME" "$ENGINE" run --rm -i "${USERNS[@]}" \
+        --workdir /workspace \
+        "${MOUNT_FLAGS[@]}" \
+        -e GIT_TERMINAL_PROMPT=0 \
+        --entrypoint /usr/bin/sh \
+        "$IMAGE" -c 'printf "protocol=https\nhost=github.com\n\n" | git credential fill' 2>&1
+}
+
+# default run: staged github_token is served to git
+if out="$(git_probe "$TEST_DIR/args_default")" \
+   && printf '%s\n' "$out" | grep -qx 'username=x-access-token' \
+   && printf '%s\n' "$out" | grep -qx 'password=github-value'; then
+    echo "PASS: git credential fill serves the staged token"
+else
+    echo "FAIL: git credential fill did not serve the staged token: $out"
+    exit 1
+fi
+
+# --secret subset without github_token: git stays unauthenticated, token absent
+if out="$(git_probe "$TEST_DIR/args_subset")" && printf '%s\n' "$out" | grep -q 'github-value'; then
+    echo "FAIL: unstaged token leaked via git credential fill: $out"
+    exit 1
+fi
+echo "PASS: unstaged token is unreachable by git"
 
 echo "secret staging e2e passed"

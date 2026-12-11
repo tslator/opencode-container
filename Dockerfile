@@ -326,6 +326,13 @@ ENV NPM_CONFIG_CAFILE=/etc/ssl/certs/ca-certificates.crt
 COPY --from=collector /opt/runtime-rootfs/ /
 COPY --chmod=0755 bootstrap.py /usr/local/bin/bootstrap.py
 
+# Git credential bridge: system gitconfig + helper serving the GitHub PAT
+# staged at /run/secrets/github_token (README "Git / GitHub auth"). System
+# scope because the rootfs is read-only at runtime and $HOME (/app) is not
+# writable; /etc/gitconfig then applies to every repo in every session.
+COPY --chmod=0644 rootfs/etc/gitconfig /etc/gitconfig
+COPY --chmod=0755 rootfs/usr/local/bin/git-credential-opencode /usr/local/bin/git-credential-opencode
+
 # Skills library vendored from tslator/my-skills (see `bin/oc-dev skills`); root-owned
 # so the agent cannot edit its own skill sources. The checkout is sanitized in
 # oc-dev's ensure_vendor (no .git, no upstream sample opencode.json). The

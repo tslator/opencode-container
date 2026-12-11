@@ -1,0 +1,7 @@
+# System-wide git configuration baked into the opencode-container image.
+# The credential helper serves the GitHub PAT staged at /run/secrets/github_token
+# (see /usr/local/bin/git-credential-opencode and README "Git / GitHub auth").
+# System scope is required: the runtime rootfs is read-only and $HOME (/app)
+# is not writable, so no per-user gitconfig can be created at session start.
+[credential]
+	helper = /usr/local/bin/git-credential-opencode

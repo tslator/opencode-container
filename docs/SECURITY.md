@@ -142,6 +142,7 @@ your project (see "Workspace Recoverability Precondition" in §3).
 **Mitigation:**
 - The key store (`~/.opencode-container-secrets/`) lives **outside** every mounted tree; `/run/secrets` is its single, read-only mount — no writable alternate path exists inside the container
 - The bootstrap loads only whitelisted filenames (`SUPPORTED_SECRET_NAMES`)
+- **Git bridge:** the image bakes a system `/etc/gitconfig` whose credential helper (`/usr/local/bin/git-credential-opencode`) serves `/run/secrets/github_token` to git for `github.com` (or `GITHUB_CREDENTIAL_HOST` for GHE) only, and `github_token` is whitelisted for env export (`GITHUB_TOKEN`). This adds no new exposure beyond the caveat below — anything that can run git can already read the staged file (same UID) — but it does mean a staged GitHub PAT is usable for pushes without any extra wiring by the session
 - **Honest caveat:** the bootstrap then exports those files into the session's **environment** (`os.environ`), so every process in the container — including MCP servers and subprocesses — can read every mounted key, and the read-only filesystem does not stop an env var from being sent over the network
 
 **Result:** ✓ Keys cannot be modified or replaced from inside the session, and no broader host path exposes them

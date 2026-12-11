@@ -99,3 +99,12 @@ def test_similar_secret_names_do_not_collide(tmp_path: Path) -> None:
 
     assert environment["AWS_ACCESS_KEY_ID"] == "key1"
     assert environment["AWS_SECRET_ACCESS_KEY"] == "key2"
+
+
+def test_github_token_is_exported(tmp_path: Path) -> None:
+    (tmp_path / "github_token").write_text("ghp_abc123\n", encoding="utf-8")
+    environment: dict[str, str] = {}
+
+    load_secrets(tmp_path, environment)
+
+    assert environment["GITHUB_TOKEN"] == "ghp_abc123"

@@ -27,6 +27,9 @@ SUPPORTED_SECRET_NAMES = {
     "GOOGLE_APPLICATION_CREDENTIALS",
     "AWS_ACCESS_KEY_ID",
     "AWS_SECRET_ACCESS_KEY",
+    # Also consumed by the image's git credential helper directly from
+    # /run/secrets/github_token; the export covers non-git uses (curl, APIs).
+    "GITHUB_TOKEN",
 }
 AUDIT_LOG_ENABLED = os.environ.get("OPENCODE_AUDIT_LOG") == "1"
 
