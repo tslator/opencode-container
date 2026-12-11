@@ -816,7 +816,7 @@ if [ "$BDUI_OPTIN" != 1 ] && command -v curl >/dev/null 2>&1; then
                 # long as the session; stop polling once it is gone (no orphans).
                 kill -0 $$ 2>/dev/null || break
             done
-        ) &
+        ) >/dev/null 2>&1 &
     fi
 fi
 
@@ -910,6 +910,8 @@ SECRETS_MOUNT=(-v "$secrets_dir:/run/secrets:ro,Z")
 if [ "${#SECRET_ONLY[@]}" -gt 0 ]; then
     secrets_stage="$(mktemp -d "${TMPDIR:-/tmp}/opencode-container-secrets.XXXXXX")"
     chmod 700 "$secrets_stage"
+    # covers exits before the engine exec; a reaper subshell (see the exec
+    # tail) removes the dir once the session's PID is gone.
     trap 'rm -rf "$secrets_stage"' EXIT
     for sname in "${SECRET_ONLY[@]}"; do
         case "$sname" in
@@ -974,6 +976,18 @@ fi
 # makes it resume at a stale byte offset and mis-parse the tail as commands
 # (symptom: "--tmpfs: command not found" right after the session exits). exec
 # also propagates the engine exit code directly.
+# Because exec replaces this shell, the staged-secrets EXIT trap above never
+# fires for the session itself. Spawn a reaper first: the exec'd engine keeps
+# the launcher's PID ($$) alive for the whole session, so once $$ is gone the
+# staging dir is unmounted and can be removed. Its fds are redirected so the
+# reaper never holds the caller's stdout/stderr pipe open (that would delay
+# pipe EOF until its next poll).
+if [ -n "${secrets_stage:-}" ]; then
+    (
+        while kill -0 $$ 2>/dev/null; do sleep 1; done
+        rm -rf "$secrets_stage"
+    ) >/dev/null 2>&1 &
+fi
 exec "$ENGINE" run --rm $RUN_FLAGS \
     "${USERNS_ARGS[@]}" \
     "${UTS_ARGS[@]}" \

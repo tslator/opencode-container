@@ -157,9 +157,11 @@ grep -F -- "$TEST_DIR/home8/.opencode-container-secrets:/run/secrets:ro,Z" "$TES
 [ ! -e "$TEST_DIR/stage_snap/github_token" ]
 [ "$(stat -c '%a' "$TEST_DIR/stage_snap/anthropic_api_key")" = 600 ]
 [ "$(stat -c '%a' "$TEST_DIR/stage_snap")" = 700 ]
-# the temp staging dir is cleaned up when the launcher exits
+# the temp staging dir is cleaned up once the session ends: the launcher execs
+# the engine, so a reaper subshell removes the dir shortly after that PID dies
 stage_dir="$(sed -n 's|^\(.*\):/run/secrets:ro,Z$|\1|p' "$TEST_DIR/args_stage" | head -1)"
 case "$stage_dir" in *opencode-container-secrets.*) ;; *) exit 1 ;; esac
+for _ in $(seq 1 100); do [ ! -e "$stage_dir" ] && break; sleep 0.1; done
 [ ! -e "$stage_dir" ]
 # unknown name warns; path-ish names are rejected outright
 run_stage --secret nope 2>"$TEST_DIR/stage_err"
