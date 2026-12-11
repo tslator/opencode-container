@@ -806,15 +806,17 @@ if [ "$BDUI_OPTIN" != 1 ] && command -v curl >/dev/null 2>&1; then
     # First-launch race: --beads creates .beads/ inside the container (bd init
     # in bootstrap) seconds after the engine starts, so a workspace's very
     # first launch would otherwise never register. Re-check in the background
-    # while the container runs; killed when the launcher exits below.
+    # while the container runs; the poller stops itself when the session ends.
     if [ ! -d "$WORKSPACE/.beads" ]; then
         (
             for _ in $(seq 1 300); do
                 sleep 2
                 if [ -d "$WORKSPACE/.beads" ]; then register_host_bdui; break; fi
+                # The launcher execs the engine, so $$ stays alive exactly as
+                # long as the session; stop polling once it is gone (no orphans).
+                kill -0 $$ 2>/dev/null || break
             done
         ) &
-        BDUI_WATCH_PID=$!
     fi
 fi
 
@@ -966,8 +968,13 @@ fi
 # HOME dotdirs that would otherwise lose writability on the read-only rootfs
 # get tmpfs (rebuildable caches) or explicit host mounts (persistent config).
 # Order matters: parent tmpfs/mounts before mounts nested inside them.
-engine_status=0
-"$ENGINE" run --rm $RUN_FLAGS \
+# exec (not a plain call) so bash never reads this file again after the
+# long-running session: bash parses scripts lazily, so editing the launcher
+# while a session runs (e.g. an agent inside the container editing this repo)
+# makes it resume at a stale byte offset and mis-parse the tail as commands
+# (symptom: "--tmpfs: command not found" right after the session exits). exec
+# also propagates the engine exit code directly.
+exec "$ENGINE" run --rm $RUN_FLAGS \
     "${USERNS_ARGS[@]}" \
     "${UTS_ARGS[@]}" \
     --pid=private \
@@ -1000,7 +1007,4 @@ engine_status=0
     -v "$ws_root/plans:/app/.claude/plans:rw,Z" \
     "${SECRETS_MOUNT[@]}" \
     -v "$WORKSPACE:/workspace:rw,Z" \
-    opencode-container:latest "$@" || engine_status=$?
-# Stop the first-launch bdui watcher once the session ends (no orphan pollers).
-[ -n "${BDUI_WATCH_PID:-}" ] && kill "$BDUI_WATCH_PID" 2>/dev/null || true
-exit "$engine_status"
+    opencode-container:latest "$@"
