@@ -227,6 +227,31 @@ your project (see "Workspace Recoverability Precondition" in §3).
 
 ---
 
+### ⚠️ Container Support: `--containers socket` (opt-in, root-equivalent)
+
+**Threat:** For projects that need containers themselves, the launcher can
+mount the host engine's socket into the session (`OPENCODE_CONTAINER_CONTAINERS=socket`).
+Full control of the host Docker/Podman daemon is root-equivalent: a session
+can launch a privileged container mounting `/` and read/write anything on the
+host. Every hardening layer above (dropped caps, read-only rootfs, no-new-privs)
+still applies to the session itself, but the socket bypasses all of it — the
+escape runs on the daemon, not in the session.
+
+**Mitigation:** None automatic — this is an explicit, per-project opt-in via
+`$PWD/opencode-container.conf` (or CLI flag), never on by default; the
+launcher prints a warning on every such launch. The socket mount is never
+SELinux-relabelled (`:Z` would break the host daemon); on Enforcing hosts the
+mount may additionally need `--security-opt label=disable`, which further
+weakens the session's own labeling — the launcher warns.
+
+**Action:** Enable only for workspaces you trust to handle host-root
+consequences, ideally combined with `NETWORK_MODE=none` (no egress; the unix
+socket still works). Isolated alternatives that avoid host socket exposure
+(`remote` tcp+TLS daemons, nested podman, dind sidecar, sysbox) are planned
+or parked — see `docs/plan-container-socket-mode.md`.
+
+---
+
 ## 3. Deployment Recommendations
 
 ### ✓ Safe Deployments

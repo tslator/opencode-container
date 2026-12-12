@@ -163,4 +163,62 @@ HOME="$TEST_DIR/home_init" PATH="$TEST_DIR/bin:$PATH" \
   OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" "$LAUNCHER" init >/dev/null
 grep -Fx -- 'MINE=1' "$TEST_DIR/home_init/.opencode-container/launcher.conf"
 
+# --- containers option: socket mode ---------------------------------------------
+# Real (bound) unix socket file as the mount target; the stub engine is podman.
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TEST_DIR/engine.sock"
+
+# default (off): nothing container-related reaches the engine args
+run_launcher "$TEST_DIR/c_off" "$TEST_DIR/ws"
+if grep -qE 'DOCKER_HOST|CONTAINER_HOST|docker\.sock|/app/\.docker' "$TEST_DIR/c_off"; then
+    echo "FAIL: default launch added container args" >&2; exit 1
+fi
+
+# CLI tier: socket mode assembles mount + env + per-workspace docker config
+run_launcher "$TEST_DIR/c_cli" "$TEST_DIR/ws" -- --containers socket --containers-socket "$TEST_DIR/engine.sock"
+grep -F -- ":/run/docker.sock:rw" "$TEST_DIR/c_cli"
+grep -Fx -- "DOCKER_HOST=unix:///run/docker.sock" "$TEST_DIR/c_cli"
+grep -Fx -- "CONTAINER_HOST=unix:///run/docker.sock" "$TEST_DIR/c_cli"
+grep -F -- "OPENCODE_WORKSPACE_HOST_PATH=" "$TEST_DIR/c_cli"
+grep -F -- ":/app/.docker:rw,Z" "$TEST_DIR/c_cli"
+grep -F -- "root-equivalent" "$TEST_DIR/stderr"
+# user-owned socket (stub podman): no --group-add needed
+if grep -qx -- "--group-add" "$TEST_DIR/c_cli"; then
+    echo "FAIL: --group-add added for a user-owned socket" >&2; exit 1
+fi
+
+# project conf tier
+printf 'OPENCODE_CONTAINER_CONTAINERS=socket\nOPENCODE_CONTAINER_SOCKET_PATH=%s\n' "$TEST_DIR/engine.sock" \
+    > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/c_conf" "$TEST_DIR/ws"
+grep -F -- ":/run/docker.sock:rw" "$TEST_DIR/c_conf"
+
+# env tier
+rm "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/c_env" "$TEST_DIR/ws" \
+    OPENCODE_CONTAINER_CONTAINERS=socket OPENCODE_CONTAINER_SOCKET_PATH="$TEST_DIR/engine.sock" --
+grep -F -- ":/run/docker.sock:rw" "$TEST_DIR/c_env"
+
+# --print-config shows the resolved mode
+run_launcher "$TEST_DIR/c_print" "$TEST_DIR/ws" -- --print-config
+grep -F -- 'containers' "$TEST_DIR/stdout" | grep -F -- 'off'
+
+# unknown mode -> exit 2
+if run_launcher "$TEST_DIR/c_bad" "$TEST_DIR/ws" -- --containers bogus; then
+    echo "FAIL: unknown mode did not fail" >&2; exit 1
+fi
+grep -F -- "must be one of: off, socket" "$TEST_DIR/stderr"
+
+# remote is reserved for phase 1b -> exit 2
+if run_launcher "$TEST_DIR/c_remote" "$TEST_DIR/ws" -- --containers remote; then
+    echo "FAIL: remote did not fail" >&2; exit 1
+fi
+grep -F -- "phase 1b" "$TEST_DIR/stderr"
+
+# missing socket -> hard error naming the podman.socket fix (stub engine)
+if run_launcher "$TEST_DIR/c_nosock" "$TEST_DIR/ws" -- --containers socket --containers-socket "$TEST_DIR/nope.sock"; then
+    echo "FAIL: missing socket did not fail" >&2; exit 1
+fi
+grep -F -- "no engine socket at $TEST_DIR/nope.sock" "$TEST_DIR/stderr"
+grep -F -- "systemctl --user start podman.socket" "$TEST_DIR/stderr"
+
 echo "config file tier checks passed"

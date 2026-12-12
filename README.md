@@ -68,6 +68,8 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `--network` | engine default | Engine network mode passthrough: `none` (no egress at all), `host` (host network, isolation off), `bridge`, or a custom network name |
 | `--secret` | whole store | Stage only the named secret file into the session (repeatable; see [Credential Minimization](#credential-minimization)) |
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
+| `--containers MODE` | `off` | Container support for projects that need containers: `off` or `socket` (mount the host engine socket; root-equivalent — see [Projects that need containers](#projects-that-need-containers-socket-mode)) |
+| `--containers-socket PATH` | per engine | Host engine socket to mount in `socket` mode (docker: `/var/run/docker.sock`, podman: `$XDG_RUNTIME_DIR/podman/podman.sock`) |
 | `--tab-label S` | `main session` | Herdr tab label for the OpenCode tab (empty keeps herdr's default `1`; see `--herdr`) |
 | `--name S` | workspace folder name | Herdr workspace label (spaces pane); see `--herdr` |
 | `--agent-name S` | `orchestrator` | Herdr agent name (agents pane) used to target this session; see `--herdr` |
@@ -113,6 +115,8 @@ Recognized keys (identical to the environment variable names):
 | `OPENCODE_ENABLE_EXA=1` | `-w`, `--websearch` |
 | `OPENCODE_EXPERIMENTAL=1` | `-e`, `--experimental` |
 | `OPENCODE_CONTAINER_HOST_ACCESS=1` | `--host-access` |
+| `OPENCODE_CONTAINER_CONTAINERS=socket` | `--containers socket` (`off`\|`socket`) |
+| `OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock` | `--containers-socket PATH` |
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
 | `PIDS_LIMIT=512` | `--pids-limit 512` |
@@ -239,6 +243,73 @@ echo '@startuml\nA -> B\n@enduml' | plantuml -tsvg -pipe > out.svg
 The binary and its helper libraries live at `/opt/plantuml/` (`/usr/local/bin/plantuml` is a thin wrapper that forces `-headless` and prints usage instead of the unusable Swing GUI when called with no arguments — bare `plantuml` would otherwise die with `java.awt.HeadlessException`). A small fontconfig setup with DejaVu fonts is bundled so text measurement works; `-tsvg` output is still the most reliable. Graphviz (`dot`) is **not** bundled, so diagram types that need its layout engine (class, state, component, …) need `!pragma layout smetana`; sequence and use-case diagrams work out of the box. Diagrams can also be piped through the plantuml server protocol, but no server is bundled — rendering is local.
 
 To iterate on either binary without rebuilding the image, drop a replacement in `~/.opencode-container-dev/bin/` (e.g. `~/.opencode-container-dev/bin/lazygit`); it is mounted read-only at `/opt/host-tools` and takes PATH precedence.
+
+### Projects that need containers (socket mode)
+
+Some projects manage containers themselves — a `Dockerfile` to build, a
+`docker compose` test stack, deployment smoke tests. The session container is
+hardened and runs no engine, but with `--containers socket` the launcher
+mounts the **host** engine's socket into the session (the image ships a
+pinned static `docker` CLI that talks to it). This is **opt-in per project**
+and gives the session **root-equivalent access to the host** through the
+engine API — enable it only for projects that need it, and see
+[SECURITY.md](docs/SECURITY.md) for the threat model.
+
+Setup — one file committed in the project root:
+
+```conf
+# $PWD/opencode-container.conf
+OPENCODE_CONTAINER_CONTAINERS=socket
+```
+
+Then launch from the project directory as usual; no flags needed. The socket
+path defaults from the host engine: docker uses `/var/run/docker.sock` (or a
+`unix://` `$DOCKER_HOST`); podman uses `$XDG_RUNTIME_DIR/podman/podman.sock`
+— start it once with `systemctl --user start podman.socket`. A missing socket
+is a hard error naming the fix command. Override the path with
+`--containers-socket` / `OPENCODE_CONTAINER_SOCKET_PATH`.
+
+Inside the session the agent uses plain `docker`:
+
+```sh
+docker build -t myapp:smoke .
+docker compose -f docker-compose.test.yml up -d
+```
+
+What the launcher adds in socket mode:
+
+- `-v <host-sock>:/run/docker.sock:rw` (never relabeled — `:Z` on the host
+  daemon's socket would break the host) plus `DOCKER_HOST`/`CONTAINER_HOST`
+  pointing at it;
+- `--group-add <socket gid>` when the socket is not user-owned (rootful
+  docker's `root:docker 0660` socket is otherwise inaccessible to the
+  session's UID);
+- `OPENCODE_WORKSPACE_HOST_PATH` — the **host** path of the workspace;
+- a per-workspace writable `~/.docker` (`/app/.docker`) so `docker login`
+  and contexts persist across sessions on the read-only rootfs.
+
+**Host-path translation caveat:** the daemon resolves bind-mount sources on
+the host, but the client inside the session only sees `/workspace`. Relative
+paths in compose files therefore silently resolve to `/workspace/...` **on
+the host** — template every bind instead:
+
+```yaml
+volumes:
+  - ${OPENCODE_WORKSPACE_HOST_PATH}/tests/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+```
+
+`docker build` is unaffected (the build context is tarred and sent to the
+daemon). Published compose ports land on the **host** network namespace, not
+the session's — reach them via `--host-access` (`host.docker.internal`) or
+run the test client inside a container on the compose network.
+
+Synergy: `NETWORK_MODE=none` + socket mode gives the session zero network
+egress while builds still work (a unix socket needs no network).
+
+`remote` mode (forward `DOCKER_HOST` to a remote/tcp+TLS daemon, no host
+socket exposure) is planned as phase 1b; until then `--containers remote`
+errors out. Isolated alternatives (nested podman, dind sidecar, sysbox) are
+parked follow-ups — see `docs/plan-container-socket-mode.md`.
 
 ## Security Features
 

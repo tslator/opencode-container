@@ -118,9 +118,9 @@ RUN node --version && \
 COPY scripts/collect-runtime-deps.sh /usr/local/bin/collect-runtime-deps.sh
 RUN chmod 0755 /usr/local/bin/collect-runtime-deps.sh
 
-# Agent tooling: beads (bd), herdr, lazygit, ttt, uv, and plantuml release
-# binaries, pinned by version and sha256. Assets and checksums come from the
-# upstream releases:
+# Agent tooling: beads (bd), herdr, lazygit, ttt, uv, plantuml, and the docker
+# CLI (static binary for container-support socket mode), pinned by version and
+# sha256. Assets and checksums come from the upstream releases:
 #   beads:     https://github.com/gastownhall/beads/releases (beads_<ver>_linux_<arch>.tar.gz)
 #   herdr:     https://herdr.dev/latest.json (same manifest `herdr update` uses)
 #   lazygit:   https://github.com/jesseduffield/lazygit/releases (lazygit_<ver>_linux_<arch>.tar.gz)
@@ -128,6 +128,10 @@ RUN chmod 0755 /usr/local/bin/collect-runtime-deps.sh
 #   uv:        https://github.com/astral-sh/uv/releases (uv_<arch>-unknown-linux-gnu.tar.gz + .sha256)
 #   plantuml:  https://github.com/plantuml/plantuml/releases (native-plantuml-linux-<arch>-<ver>.zip,
 #              GraalVM native image: no JRE; binary + AWT/font .so helpers, SVG output needs no fonts)
+#   docker:    https://download.docker.com/linux/static/stable/<arch>/docker-<ver>.tgz
+#              (only the docker client CLI — docker/docker in the tgz — is
+#              installed: a static Go binary; the tgz's dockerd/containerd/runc
+#              are deliberately not shipped)
 FROM debian:13-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132 AS agent-tools
 
 ARG BD_VERSION=1.3.4
@@ -148,6 +152,9 @@ ARG UV_SHA256_ARM64=0797542018e541a9288855df555c8077eed06f7a47d206362030480e8ecc
 ARG PLANTUML_VERSION=1.2026.10
 ARG PLANTUML_SHA256_AMD64=ff48ceb0e2c01d80fa96f09d44c84c00f9b8625f711ccc64cd34de57742ba801
 ARG PLANTUML_SHA256_ARM64=ea47dd16801b249cf27a641acae507eae9398fcaa1794d94095f2da2c7ffc48a
+ARG DOCKER_VERSION=29.10.2
+ARG DOCKER_SHA256_AMD64=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+ARG DOCKER_SHA256_ARM64=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
 ARG TARGETARCH
 ARG HTTP_PROXY
 ARG HTTPS_PROXY
@@ -191,8 +198,8 @@ RUN set -eu; \
 RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_proxy:-${HTTPS_PROXY:-}}" no_proxy="${no_proxy:-${NO_PROXY:-}}"; \
     set -eu; \
     case "${TARGETARCH:-amd64}" in \
-      amd64) bd_arch=amd64; herdr_arch=x86_64; lazygit_arch=x86_64; ttt_arch=amd64; uv_triple=x86_64-unknown-linux-gnu; plantuml_arch=amd64; bd_sha="$BD_SHA256_AMD64"; herdr_sha="$HERDR_SHA256_AMD64"; lazygit_sha="$LAZYGIT_SHA256_AMD64"; ttt_sha="$TTT_SHA256_AMD64"; uv_sha="$UV_SHA256_AMD64"; plantuml_sha="$PLANTUML_SHA256_AMD64" ;; \
-      arm64) bd_arch=arm64; herdr_arch=aarch64; lazygit_arch=arm64; ttt_arch=arm64; uv_triple=aarch64-unknown-linux-gnu; plantuml_arch=arm64; bd_sha="$BD_SHA256_ARM64"; herdr_sha="$HERDR_SHA256_ARM64"; lazygit_sha="$LAZYGIT_SHA256_ARM64"; ttt_sha="$TTT_SHA256_ARM64"; uv_sha="$UV_SHA256_ARM64"; plantuml_sha="$PLANTUML_SHA256_ARM64" ;; \
+      amd64) bd_arch=amd64; herdr_arch=x86_64; lazygit_arch=x86_64; ttt_arch=amd64; uv_triple=x86_64-unknown-linux-gnu; plantuml_arch=amd64; docker_arch=x86_64; bd_sha="$BD_SHA256_AMD64"; herdr_sha="$HERDR_SHA256_AMD64"; lazygit_sha="$LAZYGIT_SHA256_AMD64"; ttt_sha="$TTT_SHA256_AMD64"; uv_sha="$UV_SHA256_AMD64"; plantuml_sha="$PLANTUML_SHA256_AMD64"; docker_sha="$DOCKER_SHA256_AMD64" ;; \
+      arm64) bd_arch=arm64; herdr_arch=aarch64; lazygit_arch=arm64; ttt_arch=arm64; uv_triple=aarch64-unknown-linux-gnu; plantuml_arch=arm64; docker_arch=aarch64; bd_sha="$BD_SHA256_ARM64"; herdr_sha="$HERDR_SHA256_ARM64"; lazygit_sha="$LAZYGIT_SHA256_ARM64"; ttt_sha="$TTT_SHA256_ARM64"; uv_sha="$UV_SHA256_ARM64"; plantuml_sha="$PLANTUML_SHA256_ARM64"; docker_sha="$DOCKER_SHA256_ARM64" ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     workdir="$(mktemp -d)"; cd "$workdir"; \
@@ -221,6 +228,10 @@ RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_prox
     mkdir -p /out/plantuml; \
     unzip -q plantuml.zip -d /out/plantuml; \
     chmod 0755 /out/plantuml/plantuml; \
+    curl -fsSL -o docker.tgz "https://download.docker.com/linux/static/stable/${docker_arch}/docker-${DOCKER_VERSION}.tgz"; \
+    echo "${docker_sha}  docker.tgz" | sha256sum -c -; \
+    tar -xzf docker.tgz docker/docker; \
+    install -m 0755 docker/docker /out/bin/docker; \
     # Force -headless (the native image reports a display even without one, so
     # bare invocations would try to open the Swing GUI and crash with
     # HeadlessException); no args prints usage instead of the GUI.
@@ -231,6 +242,7 @@ RUN export http_proxy="${http_proxy:-${HTTP_PROXY:-}}" https_proxy="${https_prox
     /out/bin/lazygit --version; \
     /out/bin/ttt --version; \
     /out/bin/uv --version; \
+    /out/bin/docker --version; \
     # plantuml --version exits non-zero when graphviz `dot` is missing (still
     # prints the version); grep keeps the check meaningful without failing.
     /out/plantuml/plantuml --version | grep -F "PlantUML version"; \
@@ -247,6 +259,7 @@ COPY --from=agent-tools /out/bin/ttt /usr/local/bin/ttt
 COPY --from=agent-tools /out/bin/uv /usr/local/bin/uv
 COPY --from=agent-tools /out/bin/uvx /usr/local/bin/uvx
 COPY --from=agent-tools /out/bin/plantuml /usr/local/bin/plantuml
+COPY --from=agent-tools /out/bin/docker /usr/local/bin/docker
 # GraalVM native image + its AWT/font helper .so files (loaded via $ORIGIN, so
 # they must sit next to the binary). The /usr/local/bin/plantuml wrapper above
 # execs /opt/plantuml/plantuml; the binary's own ldd deps (libz, libc) are
@@ -262,7 +275,7 @@ ARG USER_GID=1000
 RUN mkdir -p /opt/runtime-rootfs && \
     /usr/local/bin/collect-runtime-deps.sh /opt/runtime-rootfs \
       opencode node npm python3 git \
-      bd beads herdr lazygit ttt bdui uv uvx plantuml \
+      bd beads herdr lazygit ttt bdui uv uvx plantuml docker \
       /usr/lib/git-core/git-remote-http /usr/lib/git-core/git-remote-https \
       mkdir find grep rg jq cat head tail sed awk \
       ls cp mv rm chmod wc sort cut env date dirname basename \
@@ -299,6 +312,11 @@ RUN ldconfig -r /opt/runtime-rootfs
 
 RUN mkdir -p /opt/runtime-rootfs/app/.local/share /opt/runtime-rootfs/app/.local/state /opt/runtime-rootfs/app/.config/opencode /opt/runtime-rootfs/app/.cache && \
     mkdir -p /opt/runtime-rootfs/opt && \
+    # Mountpoint placeholder for --containers socket mode: the launcher
+    # bind-mounts the host engine socket over /run/docker.sock, and the
+    # read-only distroless rootfs gives the engine nothing to create it from
+    # otherwise (no mkdir at runtime).
+    mkdir -p /opt/runtime-rootfs/run && touch /opt/runtime-rootfs/run/docker.sock && \
     ln -s /opt/my-skills /opt/runtime-rootfs/opt/skills && \
     chown -R ${USER_UID}:${USER_GID} /opt/runtime-rootfs/app && \
     # Login shell must be the shipped POSIX shell, not python3: herdr resolves

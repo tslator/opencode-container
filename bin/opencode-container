@@ -20,6 +20,11 @@
 #   --network           Engine network mode passthrough (none/host/bridge/custom; default: engine default)
 #   --secret            Stage only the named secret file into the session (repeatable; default: whole store)
 #   --host-access       Add the engine's host alias so the container can reach host services
+#   --containers MODE   Container support for projects that need containers:
+#                       off (default) | socket (mount the host engine socket +
+#                       in-image docker CLI; root-equivalent, opt-in per project)
+#   --containers-socket PATH
+#                       Host engine socket to mount (socket mode; default per engine)
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --name S            Herdr workspace label shown in the spaces pane
 #                       (default: workspace folder name)
@@ -84,6 +89,16 @@ Options:
                        /run/secrets instead of the whole store (repeatable;
                        e.g., --secret anthropic_api_key)
       --host-access    Add the engine's host alias so the container can reach host services
+      --containers MODE
+                       Container support for projects that need containers:
+                       off (default) | socket (mount the host engine socket into
+                       the session; the image ships a docker CLI). Root-equivalent
+                       host access — opt in per project, warned on every launch.
+                       remote is reserved for phase 1b (docs/plan-container-socket-mode.md).
+      --containers-socket PATH
+                       Host engine socket to mount in socket mode (default per
+                       engine: docker /var/run/docker.sock, podman
+                       $XDG_RUNTIME_DIR/podman/podman.sock)
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
       --name S         Herdr workspace label shown in the spaces pane
@@ -118,6 +133,10 @@ Configuration:
     OPENCODE_ENABLE_EXA=1            -w/--websearch
     OPENCODE_EXPERIMENTAL=1          -e/--experimental
     OPENCODE_CONTAINER_HOST_ACCESS=1 --host-access
+    OPENCODE_CONTAINER_CONTAINERS=socket
+                                     --containers socket (off|socket)
+    OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock
+                                     --containers-socket PATH
     OPENCODE_CONTAINER_TAB_LABEL=S     herdr tab label (default: "main session")
     OPENCODE_CONTAINER_WS_NAME=S       herdr spaces-pane label
                                        (default: workspace folder name)
@@ -148,6 +167,8 @@ Environment:
   OPENCODE_CONTAINER_BDUI    set to 1 to enable --bdui by default
   OPENCODE_CONTAINER_BDUI_PORT  default host port for --bdui
   OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
+  OPENCODE_CONTAINER_CONTAINERS   default for --containers (off|socket)
+  OPENCODE_CONTAINER_SOCKET_PATH  default for --containers-socket
   OPENCODE_CONTAINER_TAB_LABEL    herdr tab label for the OpenCode tab
                                   (default: "main session"; empty keeps "1")
   OPENCODE_CONTAINER_WS_NAME      herdr workspace label shown in the spaces
@@ -221,6 +242,8 @@ opt_meta() {
         websearch)    echo "WEBSEARCH_OPTIN:OPENCODE_ENABLE_EXA" ;;
         experimental) echo "EXPERIMENTAL_OPTIN:OPENCODE_EXPERIMENTAL" ;;
         host_access)  echo "HOST_ACCESS_OPTIN:OPENCODE_CONTAINER_HOST_ACCESS" ;;
+        containers)   echo "CONTAINERS_OPTIN:OPENCODE_CONTAINER_CONTAINERS" ;;
+        containers_socket) echo "CONTAINER_SOCKET_PATH:OPENCODE_CONTAINER_SOCKET_PATH" ;;
         tab_label)    echo "TAB_LABEL:OPENCODE_CONTAINER_TAB_LABEL" ;;
         ws_name)      echo "WS_NAME:OPENCODE_CONTAINER_WS_NAME" ;;
         agent_name)   echo "AGENT_NAME:OPENCODE_CONTAINER_AGENT_NAME" ;;
@@ -233,7 +256,7 @@ opt_meta() {
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
+OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access containers containers_socket tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -246,6 +269,8 @@ opt_for_key() {
         OPENCODE_ENABLE_EXA)            echo websearch ;;
         OPENCODE_EXPERIMENTAL)          echo experimental ;;
         OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
+        OPENCODE_CONTAINER_CONTAINERS)  echo containers ;;
+        OPENCODE_CONTAINER_SOCKET_PATH) echo containers_socket ;;
         OPENCODE_CONTAINER_TAB_LABEL)   echo tab_label ;;
         OPENCODE_CONTAINER_WS_NAME)     echo ws_name ;;
         OPENCODE_CONTAINER_AGENT_NAME)  echo agent_name ;;
@@ -308,6 +333,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
+CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""
 TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""; GITHUB_CREDENTIAL_HOST=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
@@ -369,6 +395,16 @@ while [[ $# -gt 0 ]]; do
         --host-access)
             opt_set host_access HOST_ACCESS_OPTIN 1 cli 4
             shift
+            ;;
+        --containers)
+            [ "$#" -ge 2 ] || { echo "error: --containers requires a value" >&2; exit 2; }
+            opt_set containers CONTAINERS_OPTIN "$2" cli 4
+            shift 2
+            ;;
+        --containers-socket)
+            [ "$#" -ge 2 ] || { echo "error: --containers-socket requires a value" >&2; exit 2; }
+            opt_set containers_socket CONTAINER_SOCKET_PATH "$2" cli 4
+            shift 2
             ;;
         --tab-label)
             [ "$#" -ge 2 ] || { echo "error: --tab-label requires a value" >&2; exit 2; }
@@ -432,6 +468,7 @@ HERDR_OPTIN="${HERDR_OPTIN:-0}"
 BEADS_OPTIN="${BEADS_OPTIN:-0}"
 BDUI_OPTIN="${BDUI_OPTIN:-0}"
 HOST_ACCESS_OPTIN="${HOST_ACCESS_OPTIN:-0}"
+CONTAINERS_OPTIN="${CONTAINERS_OPTIN:-off}"
 WEBSEARCH_OPTIN="${WEBSEARCH_OPTIN:-0}"
 EXPERIMENTAL_OPTIN="${EXPERIMENTAL_OPTIN:-0}"
 
@@ -570,6 +607,8 @@ setup_state_dirs() {
 #OPENCODE_ENABLE_EXA=1
 #OPENCODE_EXPERIMENTAL=1
 #OPENCODE_CONTAINER_HOST_ACCESS=1
+#OPENCODE_CONTAINER_CONTAINERS=socket
+#OPENCODE_CONTAINER_SOCKET_PATH=/var/run/docker.sock
 #OPENCODE_CONTAINER_TAB_LABEL=main session
 #OPENCODE_CONTAINER_WS_NAME=my-project
 #OPENCODE_CONTAINER_AGENT_NAME=orchestrator
@@ -784,6 +823,68 @@ if [ -d "$ws_root/opencode" ] && [ ! -d "$ws_root/share" ]; then
     done
 fi
 mkdir -p "$ws_root/share" "$ws_root/state" "$ws_root/plans"
+
+# Container support (docs/plan-container-socket-mode.md): socket mode mounts
+# the host engine socket so the in-image docker CLI talks to the host daemon.
+# Opt-in per project (conf file or flag); the default (off) adds nothing.
+# Validation lives here (not at CLI parse) because any tier can set the mode,
+# and the socket default depends on the detected engine.
+CONTAINER_ARGS=()
+case "$CONTAINERS_OPTIN" in
+    off) ;;
+    socket)
+        container_sock="$CONTAINER_SOCKET_PATH"
+        if [ -z "$container_sock" ]; then
+            case "$ENGINE" in
+                podman) container_sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" ;;
+                *)
+                    case "${DOCKER_HOST:-}" in
+                        unix://*) container_sock="${DOCKER_HOST#unix://}" ;;
+                        *)        container_sock=/var/run/docker.sock ;;
+                    esac
+                    ;;
+            esac
+        fi
+        if [ ! -S "$container_sock" ]; then
+            echo "error: --containers socket: no engine socket at $container_sock" >&2
+            case "$ENGINE" in
+                podman) echo "hint: start it with: systemctl --user start podman.socket" >&2 ;;
+                *)      echo "hint: start the daemon: sudo systemctl start docker" >&2 ;;
+            esac
+            exit 1
+        fi
+        # The session runs as the host uid (USER_UID build arg). A rootful
+        # docker socket is root:docker 0660, so the container needs the
+        # socket's group added; rootless podman sockets are user-owned and
+        # --userns=keep-id already covers access.
+        if [ "$(stat -c %u "$container_sock")" != "$(id -u)" ]; then
+            CONTAINER_ARGS+=(--group-add "$(stat -c %g "$container_sock")")
+        fi
+        # Never :Z — relabeling the host daemon's socket would break the host.
+        MOUNT_ARGS+=(-v "$container_sock:/run/docker.sock:rw")
+        # The daemon resolves bind sources on the host; compose/run files use
+        # this var to translate workspace paths (README "Projects that need
+        # containers").
+        ENV_ARGS+=(--env "DOCKER_HOST=unix:///run/docker.sock"
+                   --env "CONTAINER_HOST=unix:///run/docker.sock"
+                   --env "OPENCODE_WORKSPACE_HOST_PATH=$WORKSPACE")
+        # docker login/contexts persist per-workspace (rootfs is read-only).
+        mkdir -p "$ws_root/docker"
+        MOUNT_ARGS+=(-v "$ws_root/docker:/app/.docker:rw,Z")
+        echo "warning: --containers socket: the session has root-equivalent access to the host through $ENGINE's socket at $container_sock" >&2
+        if command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+            echo "warning: SELinux Enforcing: if docker cannot reach the socket, the mount needs --security-opt label=disable" >&2
+        fi
+        ;;
+    remote)
+        echo "error: --containers remote is not implemented yet (phase 1b); use socket or off" >&2
+        exit 2
+        ;;
+    *)
+        echo "error: --containers must be one of: off, socket (got: $CONTAINERS_OPTIN)" >&2
+        exit 2
+        ;;
+esac
 
 # Host bdui auto-registration: when a host-level bdui service (systemd/)
 # answers and this workspace has beads, add it to the host UI's workspace
@@ -1004,6 +1105,7 @@ exec "$ENGINE" run --rm $RUN_FLAGS \
     "${ENV_ARGS[@]}" \
     "${HOST_ARGS[@]}" \
     "${NETWORK_ARGS[@]}" \
+    "${CONTAINER_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
     "${MOUNT_ARGS[@]}" \
     --tmpfs /app/.cache:exec,size=2g,mode=1777 \
