@@ -5,3 +5,6 @@
 # is not writable, so no per-user gitconfig can be created at session start.
 [credential]
 	helper = /usr/local/bin/git-credential-opencode
+
+[init]
+	defaultBranch = main
