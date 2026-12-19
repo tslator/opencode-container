@@ -470,7 +470,7 @@ When using the wrapper script (`bin/opencode-container`):
 | **Home Directory** | `~/.opencode-container/` | OpenCode plugins, settings, persistent tool configs (`config/`, `.config/`, `.opencode/`, `.dolt/`) |
 | **Sessions** | `~/.opencode-container/projects/<name>-<hash>/share/` | Per-workspace session store (keyed by workspace path) |
 | **TUI state** | `~/.opencode-container/projects/<name>-<hash>/state/` | Per-workspace tabs, prompt history, model selection |
-| **Plan files** | `~/.opencode-container/projects/<name>-<hash>/plans/` | Per-workspace plan-mode documents (mounted at `/app/.claude/plans`) |
+| **Plan files** | `~/.opencode-container/projects/<name>-<hash>/plans/` | Per-workspace plan-mode documents (mounted at `/app/.opencode/plan`) |
 | **Secrets** | `~/.opencode-container-secrets/` | API keys and credentials (outside the state dir; mounted only at `/run/secrets`, read-only) |
 | **Launcher defaults** | `~/.opencode-container/launcher.conf`, `profiles/` | Persisted CLI options (see [Configuration files](#configuration-files)) |
 | **Config** | `./config/` (this repo) | OpenCode configuration, MCP servers, global skill enablement |
@@ -483,7 +483,7 @@ when the session ends; other workspaces' `projects/` dirs, the launcher's own
 files (`launcher.conf`, `profiles/`, bdui state), and the key store are not
 visible to sessions at all.
 
-Because every workspace mounts at `/workspace` inside the container, OpenCode would otherwise merge all projects' sessions into one list and restore another workspace's session tabs (its TUI state keys tabs by cwd). The launcher therefore mounts a dedicated session store at `/app/.local/share`, TUI state at `/app/.local/state`, and plan-mode files at `/app/.claude/plans` (OpenCode's default plan directory) per workspace path. Older versions kept a single shared store at `~/.opencode-container/.local/share/opencode/`; that history is no longer shown and can be deleted once you no longer need it.
+Because every workspace mounts at `/workspace` inside the container, OpenCode would otherwise merge all projects' sessions into one list and restore another workspace's session tabs (its TUI state keys tabs by cwd). The launcher therefore mounts a dedicated session store at `/app/.local/share`, TUI state at `/app/.local/state`, and plan-mode files at `/app/.opencode/plan` (OpenCode's default plan directory) per workspace path. Older versions kept a single shared store at `~/.opencode-container/.local/share/opencode/`; that history is no longer shown and can be deleted once you no longer need it.
 
 ## Skills Library
 
@@ -680,7 +680,7 @@ docker run --rm -it \
   -v ~/.opencode-container/.dolt:/app/.dolt:rw,Z \
   -v ~/.opencode-container/projects/<name>-<hash>/share:/app/.local/share:rw,Z \
   -v ~/.opencode-container/projects/<name>-<hash>/state:/app/.local/state:rw,Z \
-  -v ~/.opencode-container/projects/<name>-<hash>/plans:/app/.claude/plans:rw,Z \
+  -v ~/.opencode-container/projects/<name>-<hash>/plans:/app/.opencode/plan:rw,Z \
   --tmpfs /app/.cache:exec,size=2g,mode=1777 \
   --tmpfs /app/.npm:exec,size=1g,mode=1777 \
   -v $(pwd):/workspace:rw,Z \
@@ -692,8 +692,8 @@ docker run --rm -it \
 hash of its path, under `~/.opencode-container/projects/`); reuse it to share
 session history with wrapper runs, or point the three per-workspace mounts at
 fresh directories for an isolated manual run. The wrapper also adds tmpfs for
-`/app/.bun`, `/app/.java`, `/app/.beads`, and `/app/.claude` (the plans dir
-mount nests inside the `/app/.claude` tmpfs).
+`/app/.bun`, `/app/.java`, and `/app/.beads`. The plans mount nests inside the
+shared `/app/.opencode` mount, so plan files stay per-workspace.
 
 ### Building Manually
 

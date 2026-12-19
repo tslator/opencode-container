@@ -806,10 +806,11 @@ WS_NAME="${WS_NAME:-$(basename "$WORKSPACE")}"
 # (/app/.local/state), and both key projects by cwd; since every host directory
 # mounts at /workspace, shared dirs would merge session lists and restore
 # another workspace's session tab on startup. Mount one set per workspace path.
-# Plan-mode files default to $HOME/.claude/plans (opencode >=2.2 plansDirectory
-# default; configurable but relative to project root, so mounting the default
-# is the only way to keep plans out of the repo). Only the plans subdir is
-# mounted; the rest of ~/.claude is an ephemeral tmpfs.
+# Plan-mode files default to /app/.opencode/plan (opencode >=2.3; the older
+# ~/.claude/plans default is gone). plansDirectory is configurable but relative
+# to the project root, so mounting the default is the only way to keep plans
+# out of the repo. Only the plan subdir is mounted over the shared
+# ~/.opencode-container/.opencode mount, so plans stay per-workspace.
 ws_hash="$(printf '%s' "$WORKSPACE" | sha1sum 2>/dev/null | cut -c1-12)"
 [ -n "$ws_hash" ] || ws_hash="$(printf '%s' "$WORKSPACE" | cksum | tr -d ' ')"
 ws_slug="$(basename "$WORKSPACE" | tr -c 'a-zA-Z0-9._\n-' '-')-$ws_hash"
@@ -823,6 +824,19 @@ if [ -d "$ws_root/opencode" ] && [ ! -d "$ws_root/share" ]; then
     done
 fi
 mkdir -p "$ws_root/share" "$ws_root/state" "$ws_root/plans"
+# One-time migration: before plans were mounted per-workspace, opencode >=2.3
+# wrote plan files into the shared /app/.opencode/plan mount (host:
+# $ocd_dir/.opencode/plan), leaking them across workspaces. Quarantine any
+# leftovers; never delete user files silently.
+shared_plans="$ocd_dir/.opencode/plan"
+if [ -d "$shared_plans" ] && [ -n "$(ls -A "$shared_plans" 2>/dev/null)" ]; then
+    quarantine="$ocd_dir/projects/_migrated-plans"
+    mkdir -p "$quarantine"
+    find "$shared_plans" -mindepth 1 -maxdepth 1 -exec mv -n {} "$quarantine/" \;
+    echo "Notice: moved plan files leaked by older launchers from $shared_plans" \
+        "to $quarantine. Move any that belong to a project into that" \
+        "project's plans/ dir under $ocd_dir/projects/."
+fi
 
 # Container support (docs/plan-container-socket-mode.md): socket mode mounts
 # the host engine socket so the in-image docker CLI talks to the host daemon.
@@ -1113,14 +1127,13 @@ exec "$ENGINE" run --rm $RUN_FLAGS \
     --tmpfs /app/.bun:exec,size=512m,mode=1777 \
     --tmpfs /app/.java:size=64m,mode=1777 \
     --tmpfs /app/.beads:size=64m,mode=1777 \
-    --tmpfs /app/.claude:size=64m,mode=1777 \
     -v "$ocd_dir/.config:/app/.config:rw,Z" \
     -v "$ocd_dir/config:/app/.config/opencode:rw,Z" \
     -v "$ocd_dir/.opencode:/app/.opencode:rw,Z" \
     -v "$ocd_dir/.dolt:/app/.dolt:rw,Z" \
     -v "$ws_root/share:/app/.local/share:rw,Z" \
     -v "$ws_root/state:/app/.local/state:rw,Z" \
-    -v "$ws_root/plans:/app/.claude/plans:rw,Z" \
+    -v "$ws_root/plans:/app/.opencode/plan:rw,Z" \
     "${SECRETS_MOUNT[@]}" \
     -v "$WORKSPACE:/workspace:rw,Z" \
     opencode-container:latest "$@"

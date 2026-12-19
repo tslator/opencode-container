@@ -29,7 +29,6 @@ grep -F "$TEST_DIR/workspace:/workspace:rw,Z" "$TEST_DIR/args"
 # HOME dotdirs that lose the parent mount get tmpfs so caches stay writable
 grep -F -- '/app/.cache:exec,size=2g,mode=1777' "$TEST_DIR/args"
 grep -F -- '/app/.npm:exec,size=1g,mode=1777' "$TEST_DIR/args"
-grep -F -- '/app/.claude:size=64m,mode=1777' "$TEST_DIR/args"
 # persistent HOME dotdirs are explicit host mounts
 grep -F "$TEST_DIR/home/.opencode-container/.config:/app/.config:rw,Z" "$TEST_DIR/args"
 grep -F "$TEST_DIR/home/.opencode-container/.opencode:/app/.opencode:rw,Z" "$TEST_DIR/args"
@@ -38,9 +37,25 @@ grep -F "$TEST_DIR/home/.opencode-container/.dolt:/app/.dolt:rw,Z" "$TEST_DIR/ar
 # (sessions and TUI tabs isolated per workspace)
 grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/share:/app/.local/share:rw,Z$' "$TEST_DIR/args"
 grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/state:/app/.local/state:rw,Z$' "$TEST_DIR/args"
-grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app/.claude/plans:rw,Z$' "$TEST_DIR/args"
+grep -E '^[^ ]*/home/.opencode-container/projects/workspace-[0-9a-f]+/plans:/app/.opencode/plan:rw,Z$' "$TEST_DIR/args"
 [ -d "$TEST_DIR/home/.opencode-container/projects" ]
 [ -n "$(find "$TEST_DIR/home/.opencode-container/projects" -type d -name state -print -quit)" ]
+# the dead .claude plan path (opencode <2.3 default) must not be mounted
+grep -F "/app/.claude" "$TEST_DIR/args" && exit 1
+
+# plan-leak migration: files left in the shared .opencode/plan dir by older
+# launchers are quarantined to projects/_migrated-plans on the next run
+mkdir -p "$TEST_DIR/home/.opencode-container/.opencode/plan"
+printf 'leaked' > "$TEST_DIR/home/.opencode-container/.opencode/plan/leaked.md"
+ARGS_FILE="$TEST_DIR/args_migrate" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" >"$TEST_DIR/migrate_out" 2>&1
+[ ! -e "$TEST_DIR/home/.opencode-container/.opencode/plan/leaked.md" ]
+[ -f "$TEST_DIR/home/.opencode-container/projects/_migrated-plans/leaked.md" ]
+grep -F "_migrated-plans" "$TEST_DIR/migrate_out"
 
 # secrets-permissions guard (T15): loose file modes warn; the dir is
 # auto-enforced to 700 by setup_state_dirs; tight modes stay silent

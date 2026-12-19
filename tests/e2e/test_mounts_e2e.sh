@@ -57,6 +57,8 @@ chmod 600 "$FAKE_HOME/.opencode-container-secrets/anthropic_api_key"
 # Decoy: another workspace's persisted state that must be unreachable.
 mkdir -p "$FAKE_HOME/.opencode-container/projects/decoy-ws-000000000000/share"
 printf 'other-project-state' > "$FAKE_HOME/.opencode-container/projects/decoy-ws-000000000000/share/marker"
+mkdir -p "$FAKE_HOME/.opencode-container/projects/decoy-ws-000000000000/plans"
+printf 'other-project-plan' > "$FAKE_HOME/.opencode-container/projects/decoy-ws-000000000000/plans/marker"
 # Decoy: legacy dev-override location must be ignored (not mounted).
 mkdir -p "$FAKE_HOME/.opencode-container/bin"
 printf '#!/bin/sh\necho pwned\n' > "$FAKE_HOME/.opencode-container/bin/evil"
@@ -106,7 +108,7 @@ def check(name, cond):
 # (a) launcher-owned host state and the old dual-paths are invisible
 for p in ["/app/secrets", "/app/bin", "/app/projects", "/app/launcher.conf",
           "/app/profiles", "/app/bdui-serve.sh", "/app/bdui-workspaces.txt",
-          "/app/.env"]:
+          "/app/.env", "/app/.claude"]:
     check(f"{p} absent", not os.path.exists(p))
 # secrets reachable only through the single :ro mount
 try:
@@ -122,9 +124,12 @@ except OSError:
 check("/run/secrets is read-only", ro)
 # (b) other projects' state unreachable
 check("decoy project state absent", not os.path.exists("/app/projects/decoy-ws-000000000000/share/marker"))
+# plans are per-workspace: another project's plan file must not be visible
+# in this workspace's /app/.opencode/plan mount
+check("decoy project plan absent", not os.path.exists("/app/.opencode/plan/marker"))
 # (c) writable targets: persistent mounts + tmpfs caches
 for d in ["/app/.config/opencode", "/app/.config", "/app/.opencode", "/app/.dolt",
-          "/app/.local/share", "/app/.local/state", "/app/.claude/plans",
+          "/app/.local/share", "/app/.local/state", "/app/.opencode/plan",
           "/app/.cache", "/app/.npm", "/workspace"]:
     f = os.path.join(d, ".write-probe")
     try:

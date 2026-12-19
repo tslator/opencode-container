@@ -75,11 +75,11 @@ session:
 |---|---|---|---|
 | `/workspace` | current directory | rw | your project |
 | `/app/.config` (+ nested `/app/.config/opencode`) | `~/.opencode-container/.config`, `~/.opencode-container/config` | rw | persistent tool config, OpenCode config |
-| `/app/.opencode` | `~/.opencode-container/.opencode` | rw | installed global skills |
+| `/app/.opencode` | `~/.opencode-container/.opencode` | rw | installed global skills (plan subdir isolated per workspace, next row) |
 | `/app/.dolt` | `~/.opencode-container/.dolt` | rw | bd/dolt config |
 | `/app/.local/share`, `/app/.local/state` | `~/.opencode-container/projects/<ws>/share|state` | rw | **this workspace's** sessions and TUI state only |
-| `/app/.claude/plans` | `~/.opencode-container/projects/<ws>/plans` | rw | this workspace's plan-mode files |
-| `/tmp`, `/app/.cache`, `/app/.npm`, `/app/.bun`, `/app/.java`, `/app/.beads`, `/app/.claude` | tmpfs | rw, size-capped | rebuildable caches, discarded at exit |
+| `/app/.opencode/plan` | `~/.opencode-container/projects/<ws>/plans` | rw | this workspace's plan-mode files only |
+| `/tmp`, `/app/.cache`, `/app/.npm`, `/app/.bun`, `/app/.java`, `/app/.beads` | tmpfs | rw, size-capped | rebuildable caches, discarded at exit |
 | `/run/secrets` | `~/.opencode-container-secrets` | **ro** | API keys (single mount, see below) |
 | everything else | image rootfs | **read-only** (`--read-only`) | binaries, libraries |
 
@@ -429,7 +429,7 @@ This security model assumes:
   ```
   Should only show changes in the rw mount set: `/workspace`,
   `/app/.config`, `/app/.opencode`, `/app/.dolt`, `/app/.local/{share,state}`,
-  `/app/.claude/plans`, and the tmpfs caches (`/tmp`, `/app/.cache`, …).
+  `/app/.opencode/plan`, and the tmpfs caches (`/tmp`, `/app/.cache`, …).
   Anything else indicates a mount-model regression.
 
 ---
