@@ -8,8 +8,23 @@ readonly CONTAINER_IMAGE="${1:-opencode-container:latest}"
 readonly TEST_DIR=$(mktemp -d)
 readonly TEST_REPO="$TEST_DIR/test-repo"
 
+# Engine resolution mirrors test_mounts_e2e.sh: CONTAINER_ENGINE overrides,
+# otherwise autodetect podman then docker.
+ENGINE="${CONTAINER_ENGINE:-}"
+if [ -z "$ENGINE" ]; then
+    if command -v podman >/dev/null 2>&1; then ENGINE=podman
+    elif command -v docker >/dev/null 2>&1; then ENGINE=docker
+    else echo "error: no container engine found" >&2; exit 1; fi
+fi
+
 cleanup() {
-    rm -rf "$TEST_DIR"
+    # podman rootless maps the container user to a subuid; dirs it created in
+    # the bind mount are not removable by the host user without unshare first.
+    chmod -R u+rwX "$TEST_DIR" 2>/dev/null || true
+    if [ "${ENGINE:-}" = podman ]; then
+        podman unshare rm -rf "$TEST_DIR" 2>/dev/null || true
+    fi
+    rm -rf "$TEST_DIR" 2>/dev/null || true
     echo "✓ Cleanup complete"
 }
 
@@ -29,20 +44,20 @@ git config user.email "test@example.com"
 git config user.name "Test User"
 
 # Initialize beads
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
     bd init --quiet --role=maintainer
 
 # Create test beads
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
     bd create "Test task 1" --description="First test task" --type=task
 
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -53,7 +68,7 @@ echo "✓ Created test beads project"
 # 2. List ready beads
 echo ""
 echo "2️⃣  Listing ready beads..."
-READY_OUTPUT=$(docker run --rm \
+READY_OUTPUT=$("$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -70,7 +85,7 @@ fi
 # 3. Show individual bead
 echo ""
 echo "3️⃣  Showing individual bead details..."
-SHOW_OUTPUT=$(docker run --rm \
+SHOW_OUTPUT=$("$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -88,7 +103,7 @@ fi
 # 4. Test claim workflow
 echo ""
 echo "4️⃣  Testing bead claim workflow..."
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -102,7 +117,7 @@ echo "✓ Bead claimed successfully"
 # 5. Verify in-progress status
 echo ""
 echo "5️⃣  Verifying in-progress status..."
-IN_PROGRESS=$(docker run --rm \
+IN_PROGRESS=$("$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -118,7 +133,7 @@ fi
 # 6. Test close workflow
 echo ""
 echo "6️⃣  Testing bead close workflow..."
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -132,7 +147,7 @@ echo "✓ Bead closed successfully"
 # 7. Verify closed status
 echo ""
 echo "7️⃣  Verifying closed status..."
-CLOSED=$(docker run --rm \
+CLOSED=$("$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -148,7 +163,7 @@ fi
 # 8. Test git integration
 echo ""
 echo "8️⃣  Testing git integration..."
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
@@ -164,7 +179,7 @@ fi
 # 9. Test beads remember (knowledge store)
 echo ""
 echo "9️⃣  Testing beads remember (knowledge store)..."
-docker run --rm \
+"$ENGINE" run --rm \
     -v "$TEST_REPO:/workspace" \
     -w /workspace \
     "$CONTAINER_IMAGE" \
