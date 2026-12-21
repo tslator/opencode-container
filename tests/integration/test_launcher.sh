@@ -323,6 +323,25 @@ grep -Fx -- 'OPENCODE_CONTAINER_AGENT_NAME=orch-2' "$TEST_DIR/args_agent"
 grep -Fx -- 'OPENCODE_CONTAINER_WS_NAME=workspace' "$TEST_DIR/args_agent"
 grep -F -- 'OPENCODE_CONTAINER_AGENT_NAME' "$TEST_DIR/args" && exit 1
 
+# --beads-prefix sets the bd issue prefix; unset lets bootstrap derive it
+ARGS_FILE="$TEST_DIR/args_beads_prefix" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+  "$ROOT_DIR/bin/opencode-container" --beads --beads-prefix my-app
+grep -Fx -- 'OPENCODE_CONTAINER_BEADS=1' "$TEST_DIR/args_beads_prefix"
+grep -Fx -- 'OPENCODE_CONTAINER_BEADS_PREFIX=my-app' "$TEST_DIR/args_beads_prefix"
+ARGS_FILE="$TEST_DIR/args_beads_prefix_env" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
+OPENCODE_CONTAINER_BEADS_PREFIX=from-env \
+  "$ROOT_DIR/bin/opencode-container" --beads
+grep -Fx -- 'OPENCODE_CONTAINER_BEADS_PREFIX=from-env' "$TEST_DIR/args_beads_prefix_env"
+grep -F -- 'OPENCODE_CONTAINER_BEADS_PREFIX' "$TEST_DIR/args2" && exit 1
+
 # -h/--help prints wrapper usage without invoking the engine or creating state dirs
 ARGS_FILE="$TEST_DIR/args_help" \
 HOME="$TEST_DIR/home2" \

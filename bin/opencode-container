@@ -11,6 +11,8 @@
 #   -u, --update-config Overwrite ~/.opencode-container/config/ files with repo versions
 #   --herdr             Start OpenCode inside a herdr pane (herdr multiplexer in image)
 #   --beads             Run `bd init` on first launch in workspaces without .beads/
+#   --beads-prefix S    Issue prefix for that `bd init` (default: host folder
+#                       name, then the git origin repo name)
 #   --bdui              Start the beads-ui web server in-container; publish a
 #                       per-workspace 127.0.0.1 port and print the URL
 #   --bdui-port N       Override the host port used by --bdui
@@ -74,6 +76,9 @@ Options:
   -u, --update-config  Overwrite ~/.opencode-container/config/ files with repo versions
       --herdr          Start OpenCode inside a herdr pane (herdr multiplexer in image)
       --beads          Run `bd init` on first launch in workspaces without .beads/
+      --beads-prefix S Issue prefix for that `bd init` (default: host folder
+                       name, then the git origin repo name; the container's own
+                       /workspace name is never used)
       --bdui           Start the beads-ui web server in the container and publish
                        a per-workspace 127.0.0.1 port (prints the URL)
       --bdui-port N    Override the host port used by --bdui
@@ -128,6 +133,8 @@ Configuration:
   Recognized keys (same names as the environment variables):
     OPENCODE_CONTAINER_HERDR=1       --herdr
     OPENCODE_CONTAINER_BEADS=1       --beads
+    OPENCODE_CONTAINER_BEADS_PREFIX=S
+                                     --beads-prefix S
     OPENCODE_CONTAINER_BDUI=1        --bdui
     OPENCODE_CONTAINER_BDUI_PORT=N   --bdui-port N
     OPENCODE_ENABLE_EXA=1            -w/--websearch
@@ -164,6 +171,8 @@ Environment:
   OPENCODE_CONTAINER_CONFIG  path to the user default config file
   OPENCODE_CONTAINER_HERDR   set to 1 to enable --herdr by default
   OPENCODE_CONTAINER_BEADS   set to 1 to enable --beads by default
+  OPENCODE_CONTAINER_BEADS_PREFIX  issue prefix for `bd init` (default: host
+                                  folder name, then the git origin repo name)
   OPENCODE_CONTAINER_BDUI    set to 1 to enable --bdui by default
   OPENCODE_CONTAINER_BDUI_PORT  default host port for --bdui
   OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
@@ -237,6 +246,7 @@ opt_meta() {
     case "$1" in
         herdr)        echo "HERDR_OPTIN:OPENCODE_CONTAINER_HERDR" ;;
         beads)        echo "BEADS_OPTIN:OPENCODE_CONTAINER_BEADS" ;;
+        beads_prefix) echo "BEADS_PREFIX:OPENCODE_CONTAINER_BEADS_PREFIX" ;;
         bdui)         echo "BDUI_OPTIN:OPENCODE_CONTAINER_BDUI" ;;
         bdui_port)    echo "BDUI_PORT:OPENCODE_CONTAINER_BDUI_PORT" ;;
         websearch)    echo "WEBSEARCH_OPTIN:OPENCODE_ENABLE_EXA" ;;
@@ -256,7 +266,7 @@ opt_meta() {
     esac
 }
 
-OPT_KEYS="herdr beads bdui bdui_port websearch experimental host_access containers containers_socket tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
+OPT_KEYS="herdr beads beads_prefix bdui bdui_port websearch experimental host_access containers containers_socket tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -264,6 +274,7 @@ opt_for_key() {
     case "$2" in
         OPENCODE_CONTAINER_HERDR)       echo herdr ;;
         OPENCODE_CONTAINER_BEADS)       echo beads ;;
+        OPENCODE_CONTAINER_BEADS_PREFIX) echo beads_prefix ;;
         OPENCODE_CONTAINER_BDUI)        echo bdui ;;
         OPENCODE_CONTAINER_BDUI_PORT)   echo bdui_port ;;
         OPENCODE_ENABLE_EXA)            echo websearch ;;
@@ -334,7 +345,7 @@ print_config() {
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
 CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""
-TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""; GITHUB_CREDENTIAL_HOST=""
+TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; BEADS_PREFIX=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""; GITHUB_CREDENTIAL_HOST=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
 while [[ $# -gt 0 ]]; do
@@ -358,6 +369,11 @@ while [[ $# -gt 0 ]]; do
         --beads)
             opt_set beads BEADS_OPTIN 1 cli 4
             shift
+            ;;
+        --beads-prefix)
+            [ "$#" -ge 2 ] || { echo "error: --beads-prefix requires a value" >&2; exit 2; }
+            opt_set beads_prefix BEADS_PREFIX "$2" cli 4
+            shift 2
             ;;
         -w|--websearch)
             opt_set websearch WEBSEARCH_OPTIN 1 cli 4
@@ -602,6 +618,7 @@ setup_state_dirs() {
 # allowed. CLI flags override these. See `opencode-container --help`.
 #OPENCODE_CONTAINER_HERDR=1
 #OPENCODE_CONTAINER_BEADS=1
+#OPENCODE_CONTAINER_BEADS_PREFIX=my-project
 #OPENCODE_CONTAINER_BDUI=1
 #OPENCODE_CONTAINER_BDUI_PORT=3100
 #OPENCODE_ENABLE_EXA=1
@@ -954,6 +971,9 @@ ENV_ARGS+=("${PROXY_ENV_ARGS[@]}")
 # Forward the beads/herdr opt-ins (set via flags or host environment)
 [ "$HERDR_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_HERDR=1")
 [ "$BEADS_OPTIN" = 1 ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_BEADS=1")
+# bd issue prefix for `bd init` (bootstrap derives it from the host folder name
+# or git origin when unset; the container's /workspace name is never used)
+[ -n "$BEADS_PREFIX" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_BEADS_PREFIX=$BEADS_PREFIX")
 # herdr tab label (bootstrap default: "main session"); empty keeps herdr default
 [ -n "$TAB_LABEL" ] && ENV_ARGS+=(--env "OPENCODE_CONTAINER_TAB_LABEL=$TAB_LABEL")
 # herdr spaces label (bootstrap default: "workspace")

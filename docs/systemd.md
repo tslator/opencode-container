@@ -221,6 +221,9 @@ ExecStart=/usr/local/bin/opencode-container \
 
 Environment="CONTAINER_ENGINE=docker"
 Environment="OPENCODE_CONTAINER_BEADS=1"  # Enable beads tracking
+# Optional: pin the bd issue prefix (default: workspace folder name, then the
+# git origin repo name; generic names like `repo` never become the prefix)
+#Environment="OPENCODE_CONTAINER_BEADS_PREFIX=my-project"
 Restart=on-failure
 RestartSec=10s
 StartLimitInterval=300s

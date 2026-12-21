@@ -152,17 +152,97 @@ def load_secrets(secrets_dir: Path = SECRETS_DIR, environ: dict[str, str] | None
         audit_log("secrets_loaded", count=len(loaded_secrets), secrets=loaded_secrets)
 
 
+# bd issue prefixes must be lowercase alphanumerics and hyphens, start with a
+# letter, and end with a hyphen (bd validates the same rules).
+BEADS_PREFIX_CHARS = re.compile(r"[^a-z0-9-]+")
+BEADS_PREFIX_START = re.compile(r"^[a-z]")
+# Names that say nothing about the project. Every workspace mounts at
+# /workspace, so bd's own directory-name default is always `workspace`; treat
+# such generic folder names as unusable and fall through to the next source.
+BEADS_PREFIX_GENERIC = frozenset(
+    {"workspace", "work", "src", "app", "code", "dev", "project", "repo", "home"}
+)
+
+
+def sanitize_beads_prefix(raw: str) -> str:
+    """Normalize a name into a bd issue prefix ('my-proj' -> 'my-proj-').
+
+    Returns "" when the name cannot produce a valid prefix (empty, non-ASCII,
+    starts with a digit, or is a generic container name).
+    """
+    raw = raw.strip()
+    if not raw.isascii():
+        return ""
+    value = BEADS_PREFIX_CHARS.sub("-", raw.lower()).strip("-")
+    if not value or not BEADS_PREFIX_START.match(value):
+        return ""
+    if value in BEADS_PREFIX_GENERIC:
+        return ""
+    return f"{value}-"
+
+
+def git_origin_name(workspace: Path, run=subprocess.run) -> str:
+    """Repo name from the workspace's `origin` remote ("" when unavailable)."""
+    try:
+        result = run(
+            ["git", "-C", str(workspace), "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    if getattr(result, "returncode", 1) != 0:
+        return ""
+    url = (result.stdout or "").strip()
+    if not url:
+        return ""
+    tail = re.split(r"[/:]", url.rstrip("/"))[-1]
+    return tail[:-4] if tail.endswith(".git") else tail
+
+
+def beads_issue_prefix(
+    environ: dict[str, str],
+    workspace: Path,
+    run=subprocess.run,
+) -> str:
+    """Pick the `bd init --prefix` value for this workspace ("" = let bd decide).
+
+    The container always mounts the host project at /workspace, so bd's
+    directory-name default is always `workspace` regardless of the project.
+    Sources, highest first: an explicit override, the host folder name the
+    launcher forwards, the git origin repo name, then the in-container name.
+    """
+    host_path = environ.get("OPENCODE_WORKSPACE_HOST_PATH", "")
+    sources = [
+        environ.get("OPENCODE_CONTAINER_BEADS_PREFIX", ""),
+        environ.get("OPENCODE_CONTAINER_WS_NAME", ""),
+        lambda: git_origin_name(workspace, run=run),
+        Path(host_path).name if host_path else "",
+        workspace.name,
+    ]
+    for source in sources:
+        candidate = source() if callable(source) else source
+        prefix = sanitize_beads_prefix(candidate)
+        if prefix:
+            return prefix
+    return ""
+
+
 def beads_auto_init(
     environ: dict[str, str] | None = None,
     run=subprocess.run,
     which=shutil.which,
     workspace: Path = WORKSPACE_DIR,
+    probe=subprocess.run,
 ) -> None:
     """Run `bd init` once per workspace when opted in via OPENCODE_CONTAINER_BEADS=1.
 
     `bd init` is idempotent, but the .beads/ existence check keeps repeat
     launches free and avoids rewriting project AGENTS.md on every run.
-    Failures warn but never block OpenCode.
+    Failures warn but never block OpenCode. `probe` runs the read-only git
+    lookup used to derive the issue prefix, so tests can stub it separately.
     """
     environ = os.environ if environ is None else environ
     if environ.get("OPENCODE_CONTAINER_BEADS") != "1":
@@ -173,12 +253,16 @@ def beads_auto_init(
         audit_log("beads_init_skipped", reason="bd not on PATH")
         print("warning: OPENCODE_CONTAINER_BEADS=1 but bd is not on PATH", file=sys.stderr)
         return
-    result = run(["bd", "init", "--quiet", "--role=maintainer"], cwd=str(workspace), check=False)
+    cmd = ["bd", "init", "--quiet", "--role=maintainer"]
+    prefix = beads_issue_prefix(environ, workspace, run=probe)
+    if prefix:
+        cmd.append(f"--prefix={prefix}")
+    result = run(cmd, cwd=str(workspace), check=False)
     if getattr(result, "returncode", 0) != 0:
         audit_log("beads_init_failed", returncode=result.returncode)
         print(f"warning: bd init exited with status {result.returncode}", file=sys.stderr)
     else:
-        audit_log("beads_init_success")
+        audit_log("beads_init_success", prefix=prefix)
 
 
 def link_vendor_commands(
