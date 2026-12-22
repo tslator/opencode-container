@@ -81,9 +81,9 @@ OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
   "$ROOT_DIR/bin/opencode-container" 2>"$TEST_DIR/perm_err2"
 [ ! -s "$TEST_DIR/perm_err2" ]
 
-# resource limits + namespace flags (T6): pids-limit default 512, podman gets
+# resource limits + namespace flags (T6): pids-limit default 2048, podman gets
 # --uts=private; docker isolates UTS by default and rejects the value "private"
-grep -F -- '--pids-limit=512' "$TEST_DIR/args"
+grep -F -- '--pids-limit=2048' "$TEST_DIR/args"
 grep -Fx -- '--uts=private' "$TEST_DIR/args"
 ARGS_FILE="$TEST_DIR/args_pids" \
 HOME="$TEST_DIR/home" \
@@ -100,7 +100,7 @@ CONTAINER_ENGINE=docker \
 OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
 OPENCODE_WORKSPACE="$TEST_DIR/workspace" \
   "$ROOT_DIR/bin/opencode-container"
-grep -F -- '--pids-limit=512' "$TEST_DIR/args_docker"
+grep -F -- '--pids-limit=2048' "$TEST_DIR/args_docker"
 grep -Fx -- '--uts=private' "$TEST_DIR/args_docker" && exit 1
 rm "$TEST_DIR/bin/docker"
 

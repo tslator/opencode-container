@@ -18,7 +18,7 @@
 #   --bdui-port N       Override the host port used by --bdui
 #   --memory            Set memory limit (default: 4g, e.g., --memory 8g)
 #   --cpus              Set CPU count (default: 4, e.g., --cpus 8)
-#   --pids-limit        Set process count limit (default: 512, e.g., --pids-limit 1024)
+#   --pids-limit        Set process count limit (default: 2048, e.g., --pids-limit 4096)
 #   --network           Engine network mode passthrough (none/host/bridge/custom; default: engine default)
 #   --secret            Stage only the named secret file into the session (repeatable; default: whole store)
 #   --host-access       Add the engine's host alias so the container can reach host services
@@ -84,8 +84,8 @@ Options:
       --bdui-port N    Override the host port used by --bdui
       --memory SIZE    Set memory limit (default: 4g, e.g., --memory 8g)
       --cpus N         Set CPU count (default: 4, e.g., --cpus 8)
-      --pids-limit N   Set process count limit (default: 512, bounds fork
-                       bombs; e.g., --pids-limit 1024)
+      --pids-limit N   Set process count limit (default: 2048, bounds fork
+                       bombs; e.g., --pids-limit 4096)
       --network MODE   Engine network mode passthrough: none (full isolation,
                        OpenCode cannot reach providers), host (shares host
                        network, isolation off), bridge, or a custom network
@@ -151,7 +151,7 @@ Configuration:
                                        "orchestrator")
     MEMORY_LIMIT=8g                  --memory 8g
     CPU_LIMIT=8                      --cpus 8
-    PIDS_LIMIT=512                   --pids-limit 512
+    PIDS_LIMIT=2048                  --pids-limit 2048
     NETWORK_MODE=none                --network none
     SECRETS_ONLY=a,b                 --secret a --secret b
     GITHUB_CREDENTIAL_HOST=ghe.example.com
@@ -479,7 +479,7 @@ apply_env_tier
 # Built-in defaults for options no tier set.
 MEMORY_LIMIT="${MEMORY_LIMIT:-4g}"
 CPU_LIMIT="${CPU_LIMIT:-4}"
-PIDS_LIMIT="${PIDS_LIMIT:-512}"
+PIDS_LIMIT="${PIDS_LIMIT:-2048}"
 HERDR_OPTIN="${HERDR_OPTIN:-0}"
 BEADS_OPTIN="${BEADS_OPTIN:-0}"
 BDUI_OPTIN="${BDUI_OPTIN:-0}"
@@ -631,7 +631,7 @@ setup_state_dirs() {
 #OPENCODE_CONTAINER_AGENT_NAME=orchestrator
 #MEMORY_LIMIT=8g
 #CPU_LIMIT=8
-#PIDS_LIMIT=512
+#PIDS_LIMIT=2048
 #NETWORK_MODE=none
 #SECRETS_ONLY=anthropic_api_key,github_token
 #GITHUB_CREDENTIAL_HOST=ghe.example.com

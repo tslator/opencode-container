@@ -65,7 +65,7 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `--bdui-port` | hashed | Override the host port used by `--bdui` |
 | `--memory` | `4g` | Container memory limit |
 | `--cpus` | `4` | Container CPU count |
-| `--pids-limit` | `512` | Container process count limit (bounds fork bombs) |
+| `--pids-limit` | `2048` | Container process count limit (bounds fork bombs) |
 | `--network` | engine default | Engine network mode passthrough: `none` (no egress at all), `host` (host network, isolation off), `bridge`, or a custom network name |
 | `--secret` | whole store | Stage only the named secret file into the session (repeatable; see [Credential Minimization](#credential-minimization)) |
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
@@ -121,7 +121,7 @@ Recognized keys (identical to the environment variable names):
 | `OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock` | `--containers-socket PATH` |
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
-| `PIDS_LIMIT=512` | `--pids-limit 512` |
+| `PIDS_LIMIT=2048` | `--pids-limit 2048` |
 | `NETWORK_MODE=none` | `--network none` |
 | `SECRETS_ONLY=a,b` | `--secret a --secret b` |
 | `GITHUB_CREDENTIAL_HOST=ghe.example.com` | — (host the git credential helper serves the GitHub PAT for; default `github.com`) |
@@ -322,7 +322,7 @@ The container applies several independent layers of restriction:
 - **Dropped capabilities:** `--cap-drop=ALL` removes all Linux capabilities (principle of least privilege)
 - **No privilege escalation:** `--security-opt=no-new-privileges` blocks setuid/setgid exploits
 - **Non-root user:** runs as UID 1000 (configurable at build time)
-- **Resource limits:** the wrapper defaults to 4 GB memory / 4 CPUs / 512 processes; rootless podman silently ignores these on hosts without cgroup v2 (the launcher warns when it detects that)
+- **Resource limits:** the wrapper defaults to 4 GB memory / 4 CPUs / 2048 processes; rootless podman silently ignores these on hosts without cgroup v2 (the launcher warns when it detects that)
 - **File-based secrets:** keys mounted read-only at `/run/secrets` — never baked into the image or passed on the command line; the bootstrap exports them into the session environment, so treat every stored key as readable by anything running in the session (see [Credential Minimization](#credential-minimization))
 - **SELinux-compatible bind mounts:** host mounts use the private `:Z` label so Fedora's SELinux policy permits the image to access them
 

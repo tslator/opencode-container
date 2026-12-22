@@ -158,7 +158,7 @@ your project (see "Workspace Recoverability Precondition" in §3).
 **Mitigation:**
 - `--memory=LIMIT` enforces a memory cap (launcher default **4g**)
 - `--cpus=LIMIT` enforces a CPU cap (launcher default **4**; requires cgroup v2 + systemd user session, else rootless podman warns and ignores them — the launcher detects and warns)
-- `--pids-limit=LIMIT` caps the process count (launcher default **512**), bounding fork bombs
+- `--pids-limit=LIMIT` caps the process count (launcher default **2048**), bounding fork bombs
 - tmpfs mounts (`/tmp` 512m, `/app/.cache` 2g, etc.) are size-capped
 
 **Result:** ⚠️ Memory, CPU, and process-count exhaustion is bounded; **disk exhaustion is not**: there is no quota on the rw bind mounts — writes to `/workspace` or `/app/.local/*` consume host disk without limit.
