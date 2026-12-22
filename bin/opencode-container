@@ -9,6 +9,8 @@
 #   -w, --websearch     Enable web search (sets OPENCODE_ENABLE_EXA=1)
 #   -e, --experimental  Enable experimental features (sets OPENCODE_EXPERIMENTAL=1 and OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1)
 #   -u, --update-config Overwrite ~/.opencode-container/config/ files with repo versions
+#   --merge-config      Merge repo config/opencode.json into the persisted one,
+#                       preserving user blocks (providers, mcp entries, skills)
 #   --herdr             Start OpenCode inside a herdr pane (herdr multiplexer in image)
 #   --beads             Run `bd init` on first launch in workspaces without .beads/
 #   --beads-prefix S    Issue prefix for that `bd init` (default: host folder
@@ -74,6 +76,14 @@ Options:
   -e, --experimental   Enable experimental features (sets OPENCODE_EXPERIMENTAL=1
                        and OPENCODE_ENABLE_EXPERIMENTAL_MODELS=1)
   -u, --update-config  Overwrite ~/.opencode-container/config/ files with repo versions
+      --merge-config   Merge the repo's config/opencode.json into the persisted
+                       ~/.opencode-container/config/opencode.json instead of
+                       overwriting it: repo-owned keys (permissions, $schema,
+                       plugin, ...) take repo values; user-added top-level
+                       blocks (e.g. providers) are preserved; providers and
+                       mcp merge entry-by-entry with the live entries winning;
+                       skills arrays are unioned. The pre-merge file is saved
+                       as opencode.json.bak. Mutually exclusive with -u.
       --herdr          Start OpenCode inside a herdr pane (herdr multiplexer in image)
       --beads          Run `bd init` on first launch in workspaces without .beads/
       --beads-prefix S Issue prefix for that `bd init` (default: host folder
@@ -206,6 +216,7 @@ EOF
 }
 
 UPDATE_CONFIG=0
+MERGE_CONFIG=0
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 . "$SCRIPT_DIR/lib/common.sh"
@@ -362,6 +373,10 @@ while [[ $# -gt 0 ]]; do
             UPDATE_CONFIG=1
             shift
             ;;
+        --merge-config)
+            MERGE_CONFIG=1
+            shift
+            ;;
         --herdr)
             opt_set herdr HERDR_OPTIN 1 cli 4
             shift
@@ -465,6 +480,11 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+if [ "$UPDATE_CONFIG" = 1 ] && [ "$MERGE_CONFIG" = 1 ]; then
+    echo "error: -u/--update-config and --merge-config are mutually exclusive" >&2
+    exit 2
+fi
 
 # Remaining tiers, highest first; opt_set skips keys a higher tier already set.
 if [ -n "${OPENCODE_CONTAINER_CONFIG:-}" ]; then
@@ -590,8 +610,84 @@ PY
     return 0
 }
 
+# Merge the repo's config/opencode.json into the persisted one (--merge-config).
+# Repo-owned keys (permissions, $schema, plugin, ...) take repo values; keys
+# only the live config has (providers, user additions) are preserved verbatim.
+# providers and mcp merge entry-by-entry with the live entries winning on name
+# collisions; skills arrays are unioned (repo defaults first). The pre-merge
+# file is saved as opencode.json.bak. No-ops when the merge changes nothing.
+merge_config_json() {
+    local repo_cfg="$1" live_cfg="$2"
+    if ! command -v python3 >/dev/null 2>&1; then
+        echo "warning: python3 not found; skipping merge of $live_cfg (existing file kept)" >&2
+        return 0
+    fi
+    python3 - "$repo_cfg" "$live_cfg" <<'PY'
+import json, os, shutil, sys
+
+repo_path, live_path = sys.argv[1], sys.argv[2]
+try:
+    with open(repo_path) as fh:
+        repo = json.load(fh)
+    with open(live_path) as fh:
+        live = json.load(fh)
+except (OSError, ValueError) as exc:
+    print(f"warning: cannot parse ({exc}); keeping {live_path} unchanged",
+          file=sys.stderr)
+    sys.exit(0)
+if not isinstance(repo, dict) or not isinstance(live, dict):
+    print(f"warning: config root is not a JSON object; keeping {live_path} unchanged",
+          file=sys.stderr)
+    sys.exit(0)
+
+ENTRY_KEYS = ("providers", "mcp")  # merge sub-entries; live entries win
+out = dict(live)                   # preserves live key order and user-only keys
+preserved = []
+for k, v in repo.items():
+    if k in ENTRY_KEYS and isinstance(v, dict) and isinstance(live.get(k), dict):
+        out[k] = {**v, **live[k]}
+        if live[k]:
+            preserved.append(f"{k}: {', '.join(live[k])}")
+    elif k == "skills" and isinstance(v, list) and isinstance(live.get(k), list):
+        out[k] = list(dict.fromkeys(v + live[k]))
+    else:
+        out[k] = v
+preserved.extend(k for k in live if k not in repo)
+
+if out == live:
+    sys.exit(0)
+bak = live_path + ".bak"
+shutil.copy2(live_path, bak)
+tmp = live_path + ".tmp"
+with open(tmp, "w") as fh:
+    json.dump(out, fh, indent=2)
+    fh.write("\n")
+os.replace(tmp, live_path)
+msg = ", ".join(preserved) if preserved else "nothing"
+print(f"merged repo config into {live_path} (preserved {msg}; pre-merge copy at {bak})",
+      file=sys.stderr)
+PY
+}
+
+# Apply --merge-config across the repo config dir: opencode.json is merged,
+# any other file is seeded only when missing (kept otherwise; -u overwrites).
+merge_repo_config() {
+    local src="$repo_dir/config" dest="$ocd_dir/config" f base
+    for f in "$src"/*; do
+        [ -f "$f" ] || continue
+        base="$(basename "$f")"
+        if [ ! -e "$dest/$base" ]; then
+            cp -a "$f" "$dest/$base"
+        elif [ "$base" = "opencode.json" ]; then
+            merge_config_json "$f" "$dest/$base"
+        else
+            echo "note: kept existing config/$base (use -u to overwrite)" >&2
+        fi
+    done
+}
+
 setup_state_dirs() {
-    local force="${1:-0}"
+    local force="${1:-0}" merge="${2:-0}"
     # One-time migration from the pre-rename docker-only state dir
     if [ -d "$HOME/.opencode-docker" ] && [ ! -d "$ocd_dir" ]; then
         mv "$HOME/.opencode-docker" "$ocd_dir"
@@ -649,6 +745,8 @@ EOF
     if [ -d "$repo_dir/config" ]; then
         if [ "$force" = 1 ]; then
             cp -a "$repo_dir/config/." "$ocd_dir/config/"
+        elif [ "$merge" = 1 ]; then
+            merge_repo_config
         else
             cp -a --update=none "$repo_dir/config/." "$ocd_dir/config/"
         fi
@@ -658,10 +756,10 @@ EOF
 # init subcommand: standalone first-time setup (no engine, no workspace needed).
 if [ "${1:-}" = "init" ]; then
     if [ -d "$ocd_dir" ]; then
-        setup_state_dirs 0
+        setup_state_dirs 0 "$MERGE_CONFIG"
         echo "already initialized; missing defaults re-seeded: $ocd_dir"
     else
-        setup_state_dirs 0
+        setup_state_dirs 0 "$MERGE_CONFIG"
         echo "initialized $ocd_dir (config seeded from $repo_dir/config)"
         echo "next: add provider keys to $secrets_dir (e.g. anthropic_api_key)"
     fi
@@ -691,7 +789,7 @@ if [ "$OPENCODE_HELP" = 1 ]; then
     exec "$ENGINE" run --rm -i opencode-container:latest --help
 fi
 
-setup_state_dirs "$UPDATE_CONFIG"
+setup_state_dirs "$UPDATE_CONFIG" "$MERGE_CONFIG"
 
 # bdui-service subcommand: manage the host-level beads-ui systemd user
 # service (see systemd/bdui.service and README "Host bdui service").

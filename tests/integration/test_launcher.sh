@@ -671,4 +671,68 @@ OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
 grep -F '"permission": "ask"' "$ASK/config/opencode.json"
 [ ! -f "$ASK/config/opencode.json.bak" ]
 
+# --- --merge-config (bead -91n): repo config merges into the persisted one ---
+# repo-owned keys take repo values; user blocks (providers, custom keys, mcp
+# entries) survive; skills union; .bak kept; re-runs are no-ops.
+MG="$TEST_DIR/home7/.opencode-container"
+mkdir -p "$TEST_DIR/repo7/config" "$MG/config"
+cat > "$TEST_DIR/repo7/config/opencode.json" <<'EOF'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": { "context7": { "type": "remote", "url": "https://mcp.test/mcp", "enabled": true } },
+  "permissions": [ { "action": "*", "resource": "*", "effect": "allow" } ],
+  "skills": ["/opt/skills/meta-skills"]
+}
+EOF
+cat > "$MG/config/opencode.json" <<'EOF'
+{
+  "mcp": { "context7": { "enabled": false }, "mine": { "type": "local", "command": ["x"] } },
+  "providers": { "amd-halo": { "options": { "baseURL": "http://127.0.0.1:20128/v1" } } },
+  "skills": ["/opt/skills/python-skills"],
+  "myCustom": { "keep": true }
+}
+EOF
+HOME="$TEST_DIR/home7" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo7" \
+  "$ROOT_DIR/bin/opencode-container" --merge-config init >/dev/null 2>&1
+python3 - "$MG/config/opencode.json" <<'PY'
+import json, sys
+cfg = json.load(open(sys.argv[1]))
+assert cfg["permissions"] == [{"action": "*", "resource": "*", "effect": "allow"}]
+assert cfg["$schema"] == "https://opencode.ai/config.json"
+assert cfg["providers"]["amd-halo"]["options"]["baseURL"] == "http://127.0.0.1:20128/v1"
+assert cfg["myCustom"] == {"keep": True}
+assert cfg["mcp"]["context7"] == {"enabled": False}  # live entry wins
+assert cfg["mcp"]["mine"] == {"type": "local", "command": ["x"]}
+assert cfg["skills"] == ["/opt/skills/meta-skills", "/opt/skills/python-skills"]
+PY
+[ -f "$MG/config/opencode.json.bak" ]
+grep -F '"amd-halo"' "$MG/config/opencode.json.bak"
+# idempotent: a second merge changes nothing
+before="$(sha256sum "$MG/config/opencode.json" | cut -d' ' -f1)"
+HOME="$TEST_DIR/home7" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo7" \
+  "$ROOT_DIR/bin/opencode-container" --merge-config init >/dev/null 2>&1
+[ "$(sha256sum "$MG/config/opencode.json" | cut -d' ' -f1)" = "$before" ]
+
+# -u and --merge-config together is rejected
+if HOME="$TEST_DIR/home7" PATH="$TEST_DIR/bin:$PATH" \
+     OPENCODE_CONTAINER_REPO="$TEST_DIR/repo7" \
+     "$ROOT_DIR/bin/opencode-container" -u --merge-config init >/dev/null 2>&1; then
+    echo "expected -u --merge-config to fail" >&2; exit 1
+fi
+
+# unparseable live config is kept untouched with a warning
+BAD="$TEST_DIR/home8/.opencode-container"
+mkdir -p "$BAD/config"
+printf 'not json\n' > "$BAD/config/opencode.json"
+HOME="$TEST_DIR/home8" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo7" \
+  "$ROOT_DIR/bin/opencode-container" --merge-config init >"$TEST_DIR/bad_out" 2>&1
+printf 'not json\n' | cmp -s - "$BAD/config/opencode.json"
+grep -F "keeping" "$TEST_DIR/bad_out"
+
 echo "launcher mount and environment checks passed"

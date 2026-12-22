@@ -51,6 +51,8 @@ The `bin/opencode-container` script is the recommended way to run OpenCode Conta
 
 Run `bin/opencode-container init` once to create `~/.opencode-container/` and seed the default config up front; it is idempotent and never overwrites your edits (normal launches also self-create the state dirs, so init is convenience, not a requirement). Installs created before the narrow-mount change are migrated automatically on the next launch or `init`: `~/.opencode-container/secrets/` moves to `~/.opencode-container-secrets/`, a dev-override `~/.opencode-container/bin/` moves to `~/.opencode-container-dev/bin/`, and a persisted `config/opencode.json` still using the V1 `"permission"` key is upgraded to the V2 `permissions` rules (original saved as `config/opencode.json.bak`).
 
+To pull repo config updates (new `permissions` rules, default `skills`) into an existing install **without** losing your local additions (e.g. a `providers` block for a local LLM), run `bin/opencode-container --merge-config init`. It merges the repo `config/opencode.json` into the persisted one — repo-owned keys take repo values, your blocks are preserved — and saves the pre-merge file as `config/opencode.json.bak`. Plain `-u` remains the wholesale-reset path.
+
 #### Options
 
 | Flag | Default | Description |
@@ -58,6 +60,7 @@ Run `bin/opencode-container init` once to create `~/.opencode-container/` and se
 | `-w`, `--websearch` | off | Enable Exa web search |
 | `-e`, `--experimental` | off | Enable experimental features and models |
 | `-u`, `--update-config` | off | Overwrite `~/.opencode-container/config/` with the repo's `config/` |
+| `--merge-config` | off | Merge the repo's `config/opencode.json` into the persisted one instead of overwriting: repo-owned keys (`permissions`, `$schema`, `plugin`, …) take repo values; your own blocks (`providers`, custom keys) are preserved; `providers`/`mcp` merge entry-by-entry (live entries win); `skills` arrays are unioned. Pre-merge file saved as `opencode.json.bak`. Mutually exclusive with `-u` |
 | `--herdr` | off | Start OpenCode inside a [herdr](https://herdr.dev) pane (terminal multiplexer for agents) |
 | `--beads` | off | Run `bd init` automatically on first launch in a workspace without `.beads/` |
 | `--beads-prefix` | host folder name | Issue prefix for that `bd init` (fallback: git origin repo name) |
