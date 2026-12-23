@@ -221,4 +221,33 @@ fi
 grep -F -- "no engine socket at $TEST_DIR/nope.sock" "$TEST_DIR/stderr"
 grep -F -- "systemctl --user start podman.socket" "$TEST_DIR/stderr"
 
+# --- dual-engine socket mismatch warning -----------------------------------------
+# Default podman socket + a reachable docker daemon socket (via DOCKER_HOST):
+# the session would silently share podman while the host's docker means dockerd.
+mkdir -p "$TEST_DIR/xdg/podman"
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TEST_DIR/xdg/podman/podman.sock"
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TEST_DIR/dockerd.sock"
+run_launcher "$TEST_DIR/c_dual" "$TEST_DIR/ws" \
+    XDG_RUNTIME_DIR="$TEST_DIR/xdg" DOCKER_HOST="unix://$TEST_DIR/dockerd.sock" -- \
+    --containers socket
+grep -F -- "$TEST_DIR/xdg/podman/podman.sock:/run/docker.sock:rw" "$TEST_DIR/c_dual"
+grep -F -- "different daemons" "$TEST_DIR/stderr"
+grep -F -- "OPENCODE_CONTAINER_SOCKET_PATH=$TEST_DIR/dockerd.sock" "$TEST_DIR/stderr"
+
+# explicit socket path = intentional choice -> no warning
+run_launcher "$TEST_DIR/c_dual_explicit" "$TEST_DIR/ws" \
+    XDG_RUNTIME_DIR="$TEST_DIR/xdg" DOCKER_HOST="unix://$TEST_DIR/dockerd.sock" -- \
+    --containers socket --containers-socket "$TEST_DIR/xdg/podman/podman.sock"
+if grep -q "different daemons" "$TEST_DIR/stderr"; then
+    echo "FAIL: warning emitted for an explicit socket path" >&2; exit 1
+fi
+
+# no docker daemon socket (DOCKER_HOST points nowhere) -> no warning
+run_launcher "$TEST_DIR/c_dual_nodock" "$TEST_DIR/ws" \
+    XDG_RUNTIME_DIR="$TEST_DIR/xdg" DOCKER_HOST="unix://$TEST_DIR/absent.sock" -- \
+    --containers socket
+if grep -q "different daemons" "$TEST_DIR/stderr"; then
+    echo "FAIL: warning emitted with no docker daemon socket" >&2; exit 1
+fi
+
 echo "config file tier checks passed"

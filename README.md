@@ -293,6 +293,23 @@ What the launcher adds in socket mode:
 - a per-workspace writable `~/.docker` (`/app/.docker`) so `docker login`
   and contexts persist across sessions on the read-only rootfs.
 
+**Dual-engine hosts (podman + docker):** the socket default follows the
+launcher's detected engine, which prefers **podman** when both are installed —
+so the session's `docker` CLI talks to podman's docker-compatible API, not
+dockerd. Images, volumes, and storage then differ from the host terminal's
+`docker`, even though `docker info` reports the same `name` (both default to
+the hostname). Compare `DockerRootDir`/`ServerVersion` to see which daemon a
+shell actually reaches:
+
+```sh
+docker info --format 'root={{.DockerRootDir}} ver={{.ServerVersion}}'
+```
+
+To share the host's docker daemon instead, set the socket explicitly —
+`OPENCODE_CONTAINER_SOCKET_PATH=/var/run/docker.sock` in the project conf (or
+`--containers-socket /var/run/docker.sock`). The launcher warns whenever it
+defaults to the podman socket while a docker daemon socket exists.
+
 **Host-path translation caveat:** the daemon resolves bind-mount sources on
 the host, but the client inside the session only sees `/workspace`. Relative
 paths in compose files therefore silently resolve to `/workspace/...` **on

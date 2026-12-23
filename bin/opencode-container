@@ -963,7 +963,9 @@ case "$CONTAINERS_OPTIN" in
     off) ;;
     socket)
         container_sock="$CONTAINER_SOCKET_PATH"
+        socket_defaulted=0
         if [ -z "$container_sock" ]; then
+            socket_defaulted=1
             case "$ENGINE" in
                 podman) container_sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/podman/podman.sock" ;;
                 *)
@@ -981,6 +983,21 @@ case "$CONTAINERS_OPTIN" in
                 *)      echo "hint: start the daemon: sudo systemctl start docker" >&2 ;;
             esac
             exit 1
+        fi
+        # Dual-engine pitfall: autodetect prefers podman, so on a host with
+        # both engines the session shares podman's docker-compatible socket
+        # while the host terminal's docker talks to dockerd — two daemons,
+        # two image/volume stores, same reported name (hostname). Warn only
+        # when the path came from the engine default, not an explicit choice.
+        if [ "$socket_defaulted" = 1 ] && [ "$ENGINE" = podman ]; then
+            docker_sock=""
+            case "${DOCKER_HOST:-}" in
+                unix://*) docker_sock="${DOCKER_HOST#unix://}" ;;
+                *)        docker_sock=/var/run/docker.sock ;;
+            esac
+            if [ -S "$docker_sock" ]; then
+                echo "warning: socket mode: session shares podman's socket ($container_sock), but a docker daemon socket exists at $docker_sock — different daemons, different images/volumes. To share the host's docker daemon: OPENCODE_CONTAINER_SOCKET_PATH=$docker_sock" >&2
+            fi
         fi
         # The session runs as the host uid (USER_UID build arg). A rootful
         # docker socket is root:docker 0660, so the container needs the
