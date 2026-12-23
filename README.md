@@ -122,6 +122,7 @@ Recognized keys (identical to the environment variable names):
 | `OPENCODE_CONTAINER_HOST_ACCESS=1` | `--host-access` |
 | `OPENCODE_CONTAINER_CONTAINERS=socket` | `--containers socket` (`off`\|`socket`) |
 | `OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock` | `--containers-socket PATH` |
+| `CONTAINER_ENGINE=docker` | — (engine running the session: `podman`\|`docker`; default: autodetect, podman first) |
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
 | `PIDS_LIMIT=2048` | `--pids-limit 2048` |
@@ -307,8 +308,14 @@ docker info --format 'root={{.DockerRootDir}} ver={{.ServerVersion}}'
 
 To share the host's docker daemon instead, set the socket explicitly —
 `OPENCODE_CONTAINER_SOCKET_PATH=/var/run/docker.sock` in the project conf (or
-`--containers-socket /var/run/docker.sock`). The launcher warns whenever it
-defaults to the podman socket while a docker daemon socket exists.
+`--containers-socket /var/run/docker.sock`) — **and select the docker engine:
+`CONTAINER_ENGINE=docker` in the project conf, `launcher.conf`, or the
+environment**. Mounting the rootful docker socket while the
+session itself runs under *rootless podman* cannot work: podman's user
+namespace squashes the socket's `root:docker` ownership to `nobody:nogroup`
+inside the container and every call fails with permission denied (the
+launcher warns when it detects this combination). The launcher also warns
+whenever it defaults to the podman socket while a docker daemon socket exists.
 
 **Host-path translation caveat:** the daemon resolves bind-mount sources on
 the host, but the client inside the session only sees `/workspace`. Relative

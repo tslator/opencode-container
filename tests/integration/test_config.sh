@@ -250,4 +250,71 @@ if grep -q "different daemons" "$TEST_DIR/stderr"; then
     echo "FAIL: warning emitted with no docker daemon socket" >&2; exit 1
 fi
 
+# --- rootless podman cannot map a foreign-uid socket --------------------------
+# Rootless podman's user namespace squashes a root-owned socket (rootful
+# docker's root:docker) to nobody:nogroup inside the session -> EACCES.
+# stat/id are stubbed to simulate a root-owned socket for an unprivileged user.
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TEST_DIR/rootowned.sock"
+python3 -c "import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])" "$TEST_DIR/owned.sock"
+STAT_BIN="$(command -v stat)"
+ID_BIN="$(command -v id)"
+cat > "$TEST_DIR/bin/stat" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = "-c" ]; then
+    case "\$3" in
+        $TEST_DIR/rootowned.sock) case "\$2" in %u) echo 0 ;; %g) echo 984 ;; esac; exit 0 ;;
+        $TEST_DIR/owned.sock)     case "\$2" in %u) echo 1000 ;; %g) echo 1000 ;; esac; exit 0 ;;
+    esac
+fi
+exec $STAT_BIN "\$@"
+EOF
+cat > "$TEST_DIR/bin/id" <<EOF
+#!/usr/bin/env bash
+[ "\$1" = "-u" ] && { echo 1000; exit 0; }
+exec $ID_BIN "\$@"
+EOF
+chmod +x "$TEST_DIR/bin/stat" "$TEST_DIR/bin/id"
+
+run_launcher "$TEST_DIR/c_rootless" "$TEST_DIR/ws" -- \
+    --containers socket --containers-socket "$TEST_DIR/rootowned.sock"
+grep -F -- "rootless podman cannot map" "$TEST_DIR/stderr"
+grep -F -- "CONTAINER_ENGINE=docker" "$TEST_DIR/stderr"
+# the gid is still added (correct for the docker engine), even though it is
+# squashed under rootless podman
+grep -Fx -- "--group-add" "$TEST_DIR/c_rootless"
+grep -Fx -- "984" "$TEST_DIR/c_rootless"
+
+# user-owned socket under rootless podman -> no warning
+run_launcher "$TEST_DIR/c_rootless_ok" "$TEST_DIR/ws" -- \
+    --containers socket --containers-socket "$TEST_DIR/owned.sock"
+if grep -q "rootless podman cannot map" "$TEST_DIR/stderr"; then
+    echo "FAIL: warning emitted for a user-owned socket" >&2; exit 1
+fi
+
+# --- CONTAINER_ENGINE config key -------------------------------------------------
+# The conf/env tiers can pin the engine (autodetect prefers podman, so a
+# docker-socket project must be able to select docker from its own conf).
+cat > "$TEST_DIR/bin/docker" <<'EOF'
+#!/usr/bin/env bash
+echo docker-stub >> "$ARGS_FILE"
+printf '%s\n' "$@" >> "$ARGS_FILE"
+EOF
+chmod +x "$TEST_DIR/bin/docker"
+printf 'CONTAINER_ENGINE=docker\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_engine" "$TEST_DIR/ws"
+grep -Fx -- "docker-stub" "$TEST_DIR/a_engine"
+
+# env tier
+rm "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_engine_env" "$TEST_DIR/ws" CONTAINER_ENGINE=docker --
+grep -Fx -- "docker-stub" "$TEST_DIR/a_engine_env"
+
+# bogus value -> hard error
+printf 'CONTAINER_ENGINE=bogus\n' > "$TEST_DIR/ws/opencode-container.conf"
+if run_launcher "$TEST_DIR/a_engine_bad" "$TEST_DIR/ws"; then
+    echo "FAIL: bogus CONTAINER_ENGINE did not fail" >&2; exit 1
+fi
+grep -F -- "must be podman or docker" "$TEST_DIR/stderr"
+rm "$TEST_DIR/ws/opencode-container.conf"
+
 echo "config file tier checks passed"

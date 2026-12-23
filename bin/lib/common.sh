@@ -8,10 +8,19 @@ die() {
     exit 1
 }
 
-# detect_engine — set ENGINE from $CONTAINER_ENGINE, or autodetect podman
-# first, then docker. Exits with an error when neither is found.
+# detect_engine [OVERRIDE] — set ENGINE from OVERRIDE (the resolved config
+# tier value), else $CONTAINER_ENGINE, else autodetect podman first, then
+# docker. Exits with an error on an unknown value or when neither is found.
 detect_engine() {
-    ENGINE="${CONTAINER_ENGINE:-}"
+    ENGINE="${1:-${CONTAINER_ENGINE:-}}"
+    case "$ENGINE" in
+        podman|docker) return 0 ;;
+        "") ;;
+        *)
+            echo "error: CONTAINER_ENGINE must be podman or docker (got: $ENGINE)" >&2
+            exit 1
+            ;;
+    esac
     if [ -z "$ENGINE" ]; then
         if command -v podman >/dev/null 2>&1; then
             ENGINE=podman

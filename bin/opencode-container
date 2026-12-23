@@ -154,6 +154,7 @@ Configuration:
                                      --containers socket (off|socket)
     OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock
                                      --containers-socket PATH
+    CONTAINER_ENGINE=docker          engine running the session (podman|docker)
     OPENCODE_CONTAINER_TAB_LABEL=S     herdr tab label (default: "main session")
     OPENCODE_CONTAINER_WS_NAME=S       herdr spaces-pane label
                                        (default: workspace folder name)
@@ -169,7 +170,8 @@ Configuration:
                                      the GitHub PAT for (default: github.com)
 
 Environment:
-  CONTAINER_ENGINE           podman or docker (auto-detected if unset)
+  CONTAINER_ENGINE           podman or docker (auto-detected if unset; also a
+                             config-file key, so conf tiers can override it)
   OPENCODE_WORKSPACE         workspace directory (default: current directory)
   MEMORY_LIMIT               default for --memory
   CPU_LIMIT                  default for --cpus
@@ -264,6 +266,7 @@ opt_meta() {
         experimental) echo "EXPERIMENTAL_OPTIN:OPENCODE_EXPERIMENTAL" ;;
         host_access)  echo "HOST_ACCESS_OPTIN:OPENCODE_CONTAINER_HOST_ACCESS" ;;
         containers)   echo "CONTAINERS_OPTIN:OPENCODE_CONTAINER_CONTAINERS" ;;
+        engine)       echo "ENGINE_OPTIN:CONTAINER_ENGINE" ;;
         containers_socket) echo "CONTAINER_SOCKET_PATH:OPENCODE_CONTAINER_SOCKET_PATH" ;;
         tab_label)    echo "TAB_LABEL:OPENCODE_CONTAINER_TAB_LABEL" ;;
         ws_name)      echo "WS_NAME:OPENCODE_CONTAINER_WS_NAME" ;;
@@ -277,7 +280,7 @@ opt_meta() {
     esac
 }
 
-OPT_KEYS="herdr beads beads_prefix bdui bdui_port websearch experimental host_access containers containers_socket tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
+OPT_KEYS="herdr beads beads_prefix bdui bdui_port websearch experimental host_access containers containers_socket engine tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -293,6 +296,7 @@ opt_for_key() {
         OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
         OPENCODE_CONTAINER_CONTAINERS)  echo containers ;;
         OPENCODE_CONTAINER_SOCKET_PATH) echo containers_socket ;;
+        CONTAINER_ENGINE)               echo engine ;;
         OPENCODE_CONTAINER_TAB_LABEL)   echo tab_label ;;
         OPENCODE_CONTAINER_WS_NAME)     echo ws_name ;;
         OPENCODE_CONTAINER_AGENT_NAME)  echo agent_name ;;
@@ -355,7 +359,7 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""
+CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""; ENGINE_OPTIN=""
 TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; BEADS_PREFIX=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""; GITHUB_CREDENTIAL_HOST=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
@@ -722,6 +726,7 @@ setup_state_dirs() {
 #OPENCODE_CONTAINER_HOST_ACCESS=1
 #OPENCODE_CONTAINER_CONTAINERS=socket
 #OPENCODE_CONTAINER_SOCKET_PATH=/var/run/docker.sock
+#CONTAINER_ENGINE=docker
 #OPENCODE_CONTAINER_TAB_LABEL=main session
 #OPENCODE_CONTAINER_WS_NAME=my-project
 #OPENCODE_CONTAINER_AGENT_NAME=orchestrator
@@ -766,7 +771,7 @@ if [ "${1:-}" = "init" ]; then
     exit 0
 fi
 
-detect_engine
+detect_engine "$ENGINE_OPTIN"
 
 if [ "$HOST_ACCESS" = 1 ]; then
     case "$ENGINE" in
@@ -998,6 +1003,15 @@ case "$CONTAINERS_OPTIN" in
             if [ -S "$docker_sock" ]; then
                 echo "warning: socket mode: session shares podman's socket ($container_sock), but a docker daemon socket exists at $docker_sock — different daemons, different images/volumes. To share the host's docker daemon: OPENCODE_CONTAINER_SOCKET_PATH=$docker_sock" >&2
             fi
+        fi
+        # Rootless podman runs the session in a user namespace: a socket owned
+        # by a host uid outside the mapping (a rootful docker socket is
+        # root:docker) is squashed to nobody:nogroup inside the container, so
+        # every docker call fails with EACCES and --group-add cannot help —
+        # the gid is squashed too. Warn instead of shipping a broken session.
+        if [ "$ENGINE" = podman ] && [ "$(id -u)" != 0 ] \
+                && [ "$(stat -c %u "$container_sock")" != "$(id -u)" ]; then
+            echo "warning: socket mode: rootless podman cannot map $container_sock (owned by uid $(stat -c %u "$container_sock")) — inside the session it appears as nobody:nogroup and docker calls fail with permission denied. Run the session under docker (CONTAINER_ENGINE=docker in the environment or launcher.conf) or use podman's own socket (systemctl --user start podman.socket)." >&2
         fi
         # The session runs as the host uid (USER_UID build arg). A rootful
         # docker socket is root:docker 0660, so the container needs the
