@@ -58,6 +58,13 @@
 #                       installer (list|status|enable|disable|gate|...).
 #                       --global edits ~/.opencode-container/config/opencode.json;
 #                       --project DIR (default: cwd) edits that project's config.
+#                       --target NAME selects the consumer format (opencode
+#                       (default) | copilot | claude); e.g. install into VS
+#                       Code/Copilot project skills: skills install --target
+#                       copilot --project . --all, or into Claude Code project
+#                       skills: skills install --target claude --project .
+#                       --all. Global installs are not supported for non-
+#                       OpenCode targets (container HOME is not host-persisted).
 #
 # Any other flags/commands (e.g. -m/--model, -c/--continue, -s/--session,
 # auth logout, run "msg") are passed through to the OpenCode CLI.
@@ -209,7 +216,15 @@ Subcommands:
       Manage the baked my-skills library with the in-image installer
       (list|status|enable|disable|gate|...). --global edits the global
       config (~/.opencode-container/config/opencode.json); --project DIR
-      (default: cwd) edits that project's opencode.json. Runs offline.
+      (default: cwd) edits that project's opencode.json. --target NAME
+      selects the consumer format: opencode (default, skills dirs +
+      opencode.json skills key) | copilot (VS Code / GitHub Copilot,
+      project DIR/.github/skills) | claude (Claude Code, project
+      .claude/skills). Non-OpenCode targets are project-scope only in the
+      container: global installs are unsupported because container HOME is
+      not host-persisted.
+      Example: skills install --target copilot --project . --all.
+      Runs offline; `skills install --help` lists all installer options.
 
 Any other flags/commands (e.g. -m/--model, -c/--continue, -s/--session,
 auth logout, run "msg") are passed through to the OpenCode CLI.
