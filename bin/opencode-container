@@ -59,12 +59,13 @@
 #                       --global edits ~/.opencode-container/config/opencode.json;
 #                       --project DIR (default: cwd) edits that project's config.
 #                       --target NAME selects the consumer format (opencode
-#                       (default) | copilot | claude); e.g. install into VS
-#                       Code/Copilot project skills: skills install --target
-#                       copilot --project . --all, or into Claude Code project
-#                       skills: skills install --target claude --project .
-#                       --all. Global installs are not supported for non-
-#                       OpenCode targets (container HOME is not host-persisted).
+#                       (default) | copilot | claude | agents); e.g. install
+#                       into VS Code/Copilot project skills: skills install
+#                       --target copilot --project . --all, or into Claude
+#                       Code project skills: skills install --target claude
+#                       --project . --all. Global installs are rejected for
+#                       non-OpenCode targets (container HOME is not
+#                       host-persisted).
 #
 # Any other flags/commands (e.g. -m/--model, -c/--continue, -s/--session,
 # auth logout, run "msg") are passed through to the OpenCode CLI.
@@ -220,9 +221,10 @@ Subcommands:
       selects the consumer format: opencode (default, skills dirs +
       opencode.json skills key) | copilot (VS Code / GitHub Copilot,
       project DIR/.github/skills) | claude (Claude Code, project
-      .claude/skills). Non-OpenCode targets are project-scope only in the
-      container: global installs are unsupported because container HOME is
-      not host-persisted.
+      .claude/skills) | agents (cross-client .agents/skills: Codex,
+      Cursor, Gemini/Antigravity). Non-OpenCode targets are project-scope
+      only in the container: --global with such a target is rejected
+      because container HOME is not host-persisted.
       Example: skills install --target copilot --project . --all.
       Runs offline; `skills install --help` lists all installer options.
 
@@ -863,10 +865,21 @@ if [ "${1:-}" = "skills" ]; then
     SKILL_ARGS=()
     SKILL_GLOBAL=0
     SKILL_WS=""
+    SKILL_TARGET="opencode"
     args=("$@")
     for ((i = 0; i < ${#args[@]}; i++)); do
         case "${args[i]}" in
             --global) SKILL_GLOBAL=1 ;;
+            --target)
+                [ $((i + 1)) -lt ${#args[@]} ] || { echo "error: --target requires a name" >&2; exit 2; }
+                SKILL_TARGET="${args[i + 1]}"
+                SKILL_ARGS+=(--target "$SKILL_TARGET")
+                i=$((i + 1))
+                ;;
+            --target=*)
+                SKILL_TARGET="${args[i]#--target=}"
+                SKILL_ARGS+=("${args[i]}")
+                ;;
             --project)
                 i=$((i + 1))
                 [ "$i" -lt "${#args[@]}" ] || { echo "error: --project requires a directory" >&2; exit 2; }
@@ -876,6 +889,15 @@ if [ "${1:-}" = "skills" ]; then
             *) SKILL_ARGS+=("${args[i]}") ;;
         esac
     done
+    # Container global scope is OpenCode-only: --global maps to the mounted
+    # global config, and container HOME is ephemeral, so a non-OpenCode
+    # --global install would write into a throwaway home.
+    if [ "$SKILL_GLOBAL" = 1 ] && [ "$SKILL_TARGET" != "opencode" ]; then
+        echo "error: --global supports --target opencode only in the container" >&2
+        echo "hint: use --project DIR with --target $SKILL_TARGET, or run the" >&2
+        echo "      installer on the host for global $SKILL_TARGET installs" >&2
+        exit 2
+    fi
     if [ "$SKILL_GLOBAL" = 1 ]; then
         # enable/disable write via the native skills key; --config is the
         # installer's fixed-path target for the mounted global config.

@@ -391,6 +391,28 @@ grep -F -- "$TEST_DIR/workspace:/workspace:rw,Z" "$TEST_DIR/args_skills_p"
 grep -Fx -- '/workspace' "$TEST_DIR/args_skills_p" >/dev/null
 grep -Fx -- '--config' "$TEST_DIR/args_skills_p" && exit 1
 
+# skills subcommand: --global is rejected for non-opencode targets (ephemeral HOME)
+for target_arg in "--target claude" "--target=agents"; do
+  # shellcheck disable=SC2086
+  if HOME="$TEST_DIR/home" PATH="$TEST_DIR/bin:$PATH" \
+       OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+       "$ROOT_DIR/bin/opencode-container" skills install --global $target_arg \
+       2>"$TEST_DIR/err_skills_g"; then
+    exit 1
+  fi
+  grep -F -- '--global supports --target opencode only' "$TEST_DIR/err_skills_g"
+done
+
+# skills subcommand: non-opencode targets pass --target through at project scope
+ARGS_FILE="$TEST_DIR/args_skills_t" \
+HOME="$TEST_DIR/home" \
+PATH="$TEST_DIR/bin:$PATH" \
+OPENCODE_CONTAINER_REPO="$TEST_DIR/repo" \
+  "$ROOT_DIR/bin/opencode-container" skills install --target claude --project "$TEST_DIR/workspace"
+grep -Fx -- '--target' "$TEST_DIR/args_skills_t" >/dev/null
+grep -Fx -- 'claude' "$TEST_DIR/args_skills_t" >/dev/null
+grep -F -- "$TEST_DIR/workspace:/workspace:rw,Z" "$TEST_DIR/args_skills_t"
+
 # --bdui publishes a deterministic per-workspace 127.0.0.1 port and opts in
 ARGS_FILE="$TEST_DIR/args_bdui" \
 HOME="$TEST_DIR/home" \
