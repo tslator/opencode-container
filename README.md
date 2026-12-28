@@ -74,6 +74,7 @@ To pull repo config updates (new `permissions` rules, default `skills`) into an 
 | `--host-access` | off | Add the engine's host alias (`host.docker.internal` for Docker, `host.containers.internal` for Podman) so the container can reach host services (see [Accessing Host Services](#accessing-host-services)) |
 | `--containers MODE` | `off` | Container support for projects that need containers: `off` or `socket` (mount the host engine socket; root-equivalent — see [Projects that need containers](#projects-that-need-containers-socket-mode)) |
 | `--containers-socket PATH` | per engine | Host engine socket to mount in `socket` mode (docker: `/var/run/docker.sock`, podman: `$XDG_RUNTIME_DIR/podman/podman.sock`) |
+| `--device PATH` | none | Pass a host character device into the session (repeatable; e.g. `/dev/ttyACM0` — see [Serial devices](#serial-devices-embedded-projects)) |
 | `--tab-label S` | `main session` | Herdr tab label for the OpenCode tab (empty keeps herdr's default `1`; see `--herdr`) |
 | `--name S` | workspace folder name | Herdr workspace label (spaces pane); see `--herdr` |
 | `--agent-name S` | `orchestrator` | Herdr agent name (agents pane) used to target this session; see `--herdr` |
@@ -122,6 +123,7 @@ Recognized keys (identical to the environment variable names):
 | `OPENCODE_CONTAINER_HOST_ACCESS=1` | `--host-access` |
 | `OPENCODE_CONTAINER_CONTAINERS=socket` | `--containers socket` (`off`\|`socket`) |
 | `OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock` | `--containers-socket PATH` |
+| `OPENCODE_CONTAINER_DEVICES=/dev/ttyACM0` | `--device PATH` (comma-separated list) |
 | `CONTAINER_ENGINE=docker` | — (engine running the session: `podman`\|`docker`; default: autodetect, podman first) |
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
@@ -339,6 +341,53 @@ egress while builds still work (a unix socket needs no network).
 socket exposure) is planned as phase 1b; until then `--containers remote`
 errors out. Isolated alternatives (nested podman, dind sidecar, sysbox) are
 parked follow-ups — see `docs/plan-container-socket-mode.md`.
+
+### Serial devices (embedded projects)
+
+Embedded work needs the session to talk to a board over a serial port
+(`/dev/ttyACM0`, `/dev/ttyUSB0`, …). The launcher is `--cap-drop=ALL` and sees
+no host devices by default; `--device` passes specific character devices
+through — the engine grants device access without any privileges, and the
+launcher maps the group ownership (usually `dialout`) so the session user can
+open the port. Opt in per project:
+
+```conf
+# $PWD/opencode-container.conf
+OPENCODE_CONTAINER_DEVICES=/dev/ttyACM0
+```
+
+Multiple ports: comma-separate them (`/dev/ttyACM0,/dev/ttyUSB0`) or repeat
+`--device` on the CLI. The device must exist at launch — a missing or
+misspelled path is a hard error (unplug/replug means relaunching the session,
+since the container's `/dev` entry goes stale). The launcher warns if your
+host user itself lacks read/write access to the device: add yourself to its
+group on the host (e.g. `usermod -aG dialout $USER`, then re-login) — the
+container inherits your host permissions, it cannot exceed them.
+
+Inside the session the port appears at the same path (`/dev/ttyACM0`); tools
+like `picocom`, `minicom`, `openocd`, or Python `pyserial` (install per
+project with `uv`) work against it directly.
+
+**Rootless podman caveat:** the session's user namespace maps only your own
+uid and groups inside your subgid range. A `root:dialout 0660` port therefore
+appears as `nobody:nogroup` inside the session and only root can open it —
+`--group-add` cannot fix that (gid 20 is not mappable; the launcher warns at
+launch when it detects this). Host-side fixes, any one of them:
+
+```sh
+sudo chmod 666 /dev/ttyACM0        # quick; reverts on unplug/replug
+```
+
+```udev
+# /etc/udev/rules.d/99-serial-user.rules — persistent; then
+# sudo udevadm control --reload && sudo udevadm trigger
+SUBSYSTEM=="tty", KERNEL=="ttyACM[0-9]*", GROUP="dialout", MODE="0666"
+```
+
+Or keep the mode tight and hand the node to your user instead
+(`OWNER="<you>", MODE="0660"` — keep-id maps your uid 1:1 into the session).
+Or run the session under rootful docker (`CONTAINER_ENGINE=docker` in the
+project conf), which has no user namespace and uses the device gid directly.
 
 ## Security Features
 

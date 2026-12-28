@@ -29,6 +29,8 @@
 #                       in-image docker CLI; root-equivalent, opt-in per project)
 #   --containers-socket PATH
 #                       Host engine socket to mount (socket mode; default per engine)
+#   --device PATH       Pass a host character device into the session, e.g.
+#                       /dev/ttyACM0 (repeatable; opt-in per project)
 #   --tab-label S       Herdr tab label for the OpenCode tab (default: "main session")
 #   --name S            Herdr workspace label shown in the spaces pane
 #                       (default: workspace folder name)
@@ -122,6 +124,11 @@ Options:
                        Host engine socket to mount in socket mode (default per
                        engine: docker /var/run/docker.sock, podman
                        $XDG_RUNTIME_DIR/podman/podman.sock)
+      --device PATH    Pass a host character device into the session (repeatable;
+                       e.g. /dev/ttyACM0 for an embedded board). The device must
+                       exist at launch; the session's group access is mapped
+                       automatically (podman keep-groups / docker device gid).
+                       Unplug/replug requires a relaunch.
       --tab-label S    Herdr tab label for the OpenCode tab (default: "main session";
                        empty keeps herdr's "1")
       --name S         Herdr workspace label shown in the spaces pane
@@ -162,6 +169,8 @@ Configuration:
                                      --containers socket (off|socket)
     OPENCODE_CONTAINER_SOCKET_PATH=/path/to/engine.sock
                                      --containers-socket PATH
+    OPENCODE_CONTAINER_DEVICES=/dev/ttyACM0
+                                     --device PATH (comma-separated list)
     CONTAINER_ENGINE=docker          engine running the session (podman|docker)
     OPENCODE_CONTAINER_TAB_LABEL=S     herdr tab label (default: "main session")
     OPENCODE_CONTAINER_WS_NAME=S       herdr spaces-pane label
@@ -198,6 +207,8 @@ Environment:
   OPENCODE_CONTAINER_HOST_ACCESS  set to 1 to enable --host-access by default
   OPENCODE_CONTAINER_CONTAINERS   default for --containers (off|socket)
   OPENCODE_CONTAINER_SOCKET_PATH  default for --containers-socket
+  OPENCODE_CONTAINER_DEVICES      comma-separated host devices to pass through
+                                  (e.g. /dev/ttyACM0)
   OPENCODE_CONTAINER_TAB_LABEL    herdr tab label for the OpenCode tab
                                   (default: "main session"; empty keeps "1")
   OPENCODE_CONTAINER_WS_NAME      herdr workspace label shown in the spaces
@@ -285,6 +296,7 @@ opt_meta() {
         containers)   echo "CONTAINERS_OPTIN:OPENCODE_CONTAINER_CONTAINERS" ;;
         engine)       echo "ENGINE_OPTIN:CONTAINER_ENGINE" ;;
         containers_socket) echo "CONTAINER_SOCKET_PATH:OPENCODE_CONTAINER_SOCKET_PATH" ;;
+        devices)        echo "DEVICES:OPENCODE_CONTAINER_DEVICES" ;;
         tab_label)    echo "TAB_LABEL:OPENCODE_CONTAINER_TAB_LABEL" ;;
         ws_name)      echo "WS_NAME:OPENCODE_CONTAINER_WS_NAME" ;;
         agent_name)   echo "AGENT_NAME:OPENCODE_CONTAINER_AGENT_NAME" ;;
@@ -297,7 +309,7 @@ opt_meta() {
     esac
 }
 
-OPT_KEYS="herdr beads beads_prefix bdui bdui_port websearch experimental host_access containers containers_socket engine tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
+OPT_KEYS="herdr beads beads_prefix bdui bdui_port websearch experimental host_access containers containers_socket devices engine tab_label ws_name agent_name memory cpus pids network secrets_only github_host"
 
 # opt_for_key FILE KEY — map a config-file KEY to its option name (empty and a
 # warning when unknown).
@@ -313,6 +325,7 @@ opt_for_key() {
         OPENCODE_CONTAINER_HOST_ACCESS) echo host_access ;;
         OPENCODE_CONTAINER_CONTAINERS)  echo containers ;;
         OPENCODE_CONTAINER_SOCKET_PATH) echo containers_socket ;;
+        OPENCODE_CONTAINER_DEVICES)     echo devices ;;
         CONTAINER_ENGINE)               echo engine ;;
         OPENCODE_CONTAINER_TAB_LABEL)   echo tab_label ;;
         OPENCODE_CONTAINER_WS_NAME)     echo ws_name ;;
@@ -376,7 +389,8 @@ print_config() {
 
 HERDR_OPTIN=""; BEADS_OPTIN=""; BDUI_OPTIN=""; BDUI_PORT=""
 WEBSEARCH_OPTIN=""; EXPERIMENTAL_OPTIN=""; HOST_ACCESS_OPTIN=""
-CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""; ENGINE_OPTIN=""
+CONTAINERS_OPTIN=""; CONTAINER_SOCKET_PATH=""; ENGINE_OPTIN=""; DEVICES=""
+DEVICES_CLI=()
 TAB_LABEL=""; WS_NAME=""; AGENT_NAME=""; BEADS_PREFIX=""; MEMORY_LIMIT=""; CPU_LIMIT=""; PIDS_LIMIT=""; NETWORK_MODE=""; SECRETS_ONLY=""; GITHUB_CREDENTIAL_HOST=""
 
 # Parse wrapper options first so -h/--help works without an engine or state dirs.
@@ -456,6 +470,11 @@ while [[ $# -gt 0 ]]; do
         --containers-socket)
             [ "$#" -ge 2 ] || { echo "error: --containers-socket requires a value" >&2; exit 2; }
             opt_set containers_socket CONTAINER_SOCKET_PATH "$2" cli 4
+            shift 2
+            ;;
+        --device)
+            [ "$#" -ge 2 ] || { echo "error: --device requires a path" >&2; exit 2; }
+            DEVICES_CLI+=("$2")
             shift 2
             ;;
         --tab-label)
@@ -743,6 +762,7 @@ setup_state_dirs() {
 #OPENCODE_CONTAINER_HOST_ACCESS=1
 #OPENCODE_CONTAINER_CONTAINERS=socket
 #OPENCODE_CONTAINER_SOCKET_PATH=/var/run/docker.sock
+#OPENCODE_CONTAINER_DEVICES=/dev/ttyACM0
 #CONTAINER_ENGINE=docker
 #OPENCODE_CONTAINER_TAB_LABEL=main session
 #OPENCODE_CONTAINER_WS_NAME=my-project
@@ -1083,6 +1103,73 @@ case "$CONTAINERS_OPTIN" in
         ;;
 esac
 
+# Host device passthrough (embedded boards, e.g. /dev/ttyACM0). Opt-in per
+# project; --device grants device-cgroup access without privileges. The usual
+# root:dialout 0660 ownership needs group mapping on top: docker takes the
+# device's numeric gid directly; podman gets --group-add keep-groups, which
+# maps the host user's supplementary groups only when they fall inside the
+# subgid range — system groups like dialout (gid 20) are squashed to
+# nobody:nogroup under rootless podman (warned below; needs a host-side fix).
+# CLI --device flags are repeatable and win over the conf/env value wholesale.
+DEVICE_ARGS=()
+device_list=()
+if [ "${#DEVICES_CLI[@]}" -gt 0 ]; then
+    device_list=("${DEVICES_CLI[@]}")
+elif [ -n "$DEVICES" ]; then
+    IFS=',' read -r -a device_list <<< "$DEVICES"
+fi
+devices_valid=()
+for dev in "${device_list[@]}"; do
+    dev="${dev#"${dev%%[![:space:]]*}"}"
+    dev="${dev%"${dev##*[![:space:]]}"}"
+    [ -n "$dev" ] || continue
+    if [ ! -c "$dev" ]; then
+        echo "error: --device: not a character device (missing or unplugged?): $dev" >&2
+        exit 2
+    fi
+    if [ ! -r "$dev" ] || [ ! -w "$dev" ]; then
+        echo "warning: --device: $dev is not read/write for $(id -un) (group $(stat -c %G "$dev")); add yourself to that group on the host if access fails" >&2
+    fi
+    if [ "$ENGINE" = podman ] && [ "$(id -u)" != 0 ]; then
+        # Rootless podman maps only the user's own uid (keep-id) and groups
+        # inside the subgid range into the session: a root:dialout device is
+        # squashed to nobody:nogroup and stays unopenable no matter what
+        # --group-add says (gid 20 is not mappable). Access survives only when
+        # the host node is world-rw or user-owned.
+        dev_uid="$(stat -c %u "$dev")"
+        dev_gid="$(stat -c %g "$dev")"
+        dev_other=$(( $(stat -c %a "$dev") % 8 ))
+        dev_gid_mapped=0
+        if [ -r /etc/subgid ]; then
+            while IFS=: read -r sub_name sub_start sub_count _; do
+                [ "$sub_name" = "$(id -un)" ] || continue
+                [ "$dev_gid" -ge "$sub_start" ] && [ "$dev_gid" -lt $(( sub_start + sub_count )) ] && dev_gid_mapped=1
+            done < /etc/subgid
+        fi
+        if [ "$dev_uid" != "$(id -u)" ] && [ "$dev_gid_mapped" = 0 ] && [ $(( dev_other & 6 )) -ne 6 ]; then
+            echo "warning: --device: rootless podman cannot map $dev (owner uid $dev_uid, group $(stat -c %G "$dev")) — inside the session it appears as nobody:nogroup and only root can open it. Fix on the host: sudo chmod 666 $dev (until replug), a udev rule (MODE=0666 or OWNER=$(id -un); see README 'Serial devices'), or run the session under docker (CONTAINER_ENGINE=docker)." >&2
+        fi
+    fi
+    devices_valid+=("$dev")
+done
+for dev in "${devices_valid[@]}"; do
+    DEVICE_ARGS+=(--device "$dev")
+done
+if [ "${#devices_valid[@]}" -gt 0 ]; then
+    if [ "$ENGINE" = podman ]; then
+        DEVICE_ARGS+=(--group-add keep-groups)
+    else
+        declare -A device_gids=()
+        for dev in "${devices_valid[@]}"; do
+            dev_gid="$(stat -c %g "$dev")"
+            [ "$dev_gid" = "$(id -g)" ] && continue
+            [ -n "${device_gids[$dev_gid]:-}" ] && continue
+            device_gids["$dev_gid"]=1
+            DEVICE_ARGS+=(--group-add "$dev_gid")
+        done
+    fi
+fi
+
 # Host bdui auto-registration: when a host-level bdui service (systemd/)
 # answers and this workspace has beads, add it to the host UI's workspace
 # dropdown and record it for re-registration after service restarts. Skipped
@@ -1306,6 +1393,7 @@ exec "$ENGINE" run --rm $RUN_FLAGS \
     "${HOST_ARGS[@]}" \
     "${NETWORK_ARGS[@]}" \
     "${CONTAINER_ARGS[@]}" \
+    "${DEVICE_ARGS[@]}" \
     "${PORT_ARGS[@]}" \
     "${MOUNT_ARGS[@]}" \
     --tmpfs /app/.cache:exec,size=2g,mode=1777 \

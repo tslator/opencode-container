@@ -317,4 +317,51 @@ fi
 grep -F -- "must be podman or docker" "$TEST_DIR/stderr"
 rm "$TEST_DIR/ws/opencode-container.conf"
 
+# --- OPENCODE_CONTAINER_DEVICES / --device ---------------------------------------
+# /dev/null and /dev/zero are character devices on every Linux host. The podman
+# stub gets --device per port plus --group-add keep-groups (host supplementary
+# groups, e.g. dialout, map into the keep-id user namespace).
+printf 'OPENCODE_CONTAINER_DEVICES=/dev/null\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_dev" "$TEST_DIR/ws"
+grep -Fx -- "--device" "$TEST_DIR/a_dev"
+grep -Fx -- "/dev/null" "$TEST_DIR/a_dev"
+grep -Fx -- "--group-add" "$TEST_DIR/a_dev"
+grep -Fx -- "keep-groups" "$TEST_DIR/a_dev"
+
+# multiple comma-separated devices (whitespace around entries is trimmed)
+printf 'OPENCODE_CONTAINER_DEVICES=/dev/null, /dev/zero\n' > "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_dev_multi" "$TEST_DIR/ws"
+grep -Fx -- "/dev/null" "$TEST_DIR/a_dev_multi"
+grep -Fx -- "/dev/zero" "$TEST_DIR/a_dev_multi"
+
+# CLI --device is repeatable and replaces the conf value wholesale
+run_launcher "$TEST_DIR/a_dev_cli" "$TEST_DIR/ws" -- --device /dev/zero
+grep -Fx -- "/dev/zero" "$TEST_DIR/a_dev_cli"
+if grep -Fx -- "/dev/null" "$TEST_DIR/a_dev_cli"; then
+    echo "FAIL: CLI --device did not replace the conf value" >&2; exit 1
+fi
+
+# env tier sits below the file tier
+rm "$TEST_DIR/ws/opencode-container.conf"
+run_launcher "$TEST_DIR/a_dev_env" "$TEST_DIR/ws" OPENCODE_CONTAINER_DEVICES=/dev/zero --
+grep -Fx -- "/dev/zero" "$TEST_DIR/a_dev_env"
+
+# missing device -> hard error naming the path
+printf 'OPENCODE_CONTAINER_DEVICES=/dev/does-not-exist\n' > "$TEST_DIR/ws/opencode-container.conf"
+if run_launcher "$TEST_DIR/a_dev_bad" "$TEST_DIR/ws"; then
+    echo "FAIL: missing device did not fail" >&2; exit 1
+fi
+grep -F -- "not a character device" "$TEST_DIR/stderr"
+grep -F -- "/dev/does-not-exist" "$TEST_DIR/stderr"
+rm "$TEST_DIR/ws/opencode-container.conf"
+
+# regular file (not a device) -> hard error too
+: > "$TEST_DIR/notadevice"
+printf 'OPENCODE_CONTAINER_DEVICES=%s\n' "$TEST_DIR/notadevice" > "$TEST_DIR/ws/opencode-container.conf"
+if run_launcher "$TEST_DIR/a_dev_file" "$TEST_DIR/ws"; then
+    echo "FAIL: regular-file device did not fail" >&2; exit 1
+fi
+grep -F -- "not a character device" "$TEST_DIR/stderr"
+rm "$TEST_DIR/ws/opencode-container.conf" "$TEST_DIR/notadevice"
+
 echo "config file tier checks passed"

@@ -67,6 +67,7 @@ Recognized keys:
 | `MEMORY_LIMIT=8g` | `--memory 8g` |
 | `CPU_LIMIT=8` | `--cpus 8` |
 | `OPENCODE_CONTAINER_HOST_ACCESS=1` | `--host-access` (new env name) |
+| `OPENCODE_CONTAINER_DEVICES=/dev/ttyACM0` | `--device PATH` (comma-separated list) |
 
 Example `~/.opencode-container/launcher.conf`:
 
